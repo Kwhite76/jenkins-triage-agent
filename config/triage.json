@@ -1,0 +1,24 @@
+{
+  "claude": {
+    "version": "2.1.352",
+    "model": "claude-sonnet-5-5",
+    "max_turns": 30,
+    "max_budget_usd": 1.0,
+    "timeout_seconds": 600
+  },
+  "links": {
+    "github_url": "https://github.com"
+  },
+  "dedupe": {
+    "window_hours": 24
+  },
+  "notify": {
+    "targets": {
+      "teams-ci": { "type": "teams", "credential_id": "triage-teams-webhook" },
+      "slack-ci": { "type": "slack", "credential_id": "triage-slack-webhook" },
+      "discord-ci": { "type": "discord", "credential_id": "triage-discord-webhook" }
+    },
+    "default": ["teams-ci", "slack-ci", "discord-ci"],
+    "routes": []
+  }
+}

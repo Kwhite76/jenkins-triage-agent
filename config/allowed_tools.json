@@ -1,0 +1,39 @@
+{
+  "main": [
+    "Read",
+    "Skill",
+    "Agent",
+    "StructuredOutput",
+    "mcp__jenkins__getBuild"
+  ],
+  "log-analyst": [
+    "mcp__jenkins__getBuild",
+    "mcp__jenkins__searchBuildLog",
+    "mcp__jenkins__getBuildLog",
+    "mcp__jenkins__getTestResults"
+  ],
+  "change-investigator": [
+    "mcp__jenkins__getJob",
+    "mcp__jenkins__getBuild",
+    "mcp__jenkins__getBuildChangeSets",
+    "mcp__jenkins__getBuildScm",
+    "mcp__github__list_commits",
+    "mcp__github__get_commit",
+    "mcp__github__search_pull_requests",
+    "mcp__github__pull_request_read",
+    "mcp__github__get_file_contents"
+  ],
+  "history-checker": [
+    "mcp__jenkins__getJob",
+    "mcp__jenkins__getBuild",
+    "mcp__jenkins__searchBuildLog",
+    "mcp__jenkins__getTestResults",
+    "mcp__jenkins__getFlakyFailures"
+  ],
+  "verifier": [
+    "mcp__jenkins__searchBuildLog",
+    "mcp__jenkins__getBuildLog",
+    "mcp__github__get_commit",
+    "mcp__github__pull_request_read"
+  ]
+}

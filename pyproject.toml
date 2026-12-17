@@ -1,0 +1,23 @@
+[project]
+name = "jenkins-triage-agent"
+version = "0.1.0"
+description = "Read-only Jenkins failure triage agent"
+requires-python = ">=3.10"
+dependencies = ["jsonschema>=4.18,<5"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "ruff"]
+
+[tool.setuptools]
+packages = ["triage", "triage.notify", "triage.notify.adapters"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+  "cli: drives the real Claude Code CLI against a scripted API (free, no network)",
+  "groovy: needs Groovy jars, from GROOVY_LIB or an installed Gradle",
+]
+
+[tool.ruff]
+line-length = 110

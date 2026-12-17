@@ -1,0 +1,68 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "category",
+    "summary",
+    "root_cause",
+    "confidence",
+    "evidence",
+    "suspect_prs",
+    "suggested_next_step"
+  ],
+  "properties": {
+    "category": {
+      "type": "string",
+      "enum": ["code", "test", "flaky", "infrastructure", "config", "dependency", "unknown"]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "description": "One sentence."
+    },
+    "root_cause": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1500,
+      "description": "What broke and why. Say what is not known. Never name a person."
+    },
+    "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+    "evidence": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "Strongest first. Required unless category is unknown.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source", "link", "excerpt"],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Where it came from, for example: build log line 812"
+          },
+          "link": { "type": "string", "description": "Full Jenkins or GitHub URL" },
+          "excerpt": { "type": "string", "maxLength": 2000, "description": "Copied exactly" }
+        }
+      }
+    },
+    "suspect_prs": {
+      "type": "array",
+      "maxItems": 5,
+      "description": "Likely related PRs. Empty if none.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["number", "title", "url", "file", "reason"],
+        "properties": {
+          "number": { "type": "integer" },
+          "title": { "type": "string" },
+          "url": { "type": "string" },
+          "file": { "type": "string" },
+          "reason": { "type": "string", "maxLength": 500 }
+        }
+      }
+    },
+    "suggested_next_step": { "type": "string", "minLength": 1, "maxLength": 600 }
+  }
+}
