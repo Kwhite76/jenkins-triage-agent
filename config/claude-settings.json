@@ -1,0 +1,19 @@
+{
+  "disableSkillShellExecution": true,
+  "permissions": {
+    "blockReadsOutsideWorkingDirectories": true,
+    "deny": [
+      "Bash",
+      "Edit",
+      "Write",
+      "NotebookEdit",
+      "WebFetch",
+      "WebSearch",
+      "Read(evals/**)",
+      "Read(tests/**)",
+      "Read(out/**)",
+      "Read(.git/**)",
+      "Read(.env*)"
+    ]
+  }
+}

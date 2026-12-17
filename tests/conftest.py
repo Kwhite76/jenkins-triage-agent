@@ -49,4 +49,6 @@ def jenkins_env(monkeypatch):
     monkeypatch.setenv("JENKINS_USER", "triage-reader")
     monkeypatch.setenv("JENKINS_API_TOKEN", "jenkins-token-value")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-key-value")
+    monkeypatch.setenv("GITHUB_PERSONAL_ACCESS_TOKEN", "github-token-value")
+    monkeypatch.setenv("GITHUB_MCP_IMAGE", "ghcr.io/github/github-mcp-server@sha256:" + "0" * 64)
     return os.environ

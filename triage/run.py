@@ -9,6 +9,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -93,12 +94,22 @@ def build_env(home: str, audit_log: Path) -> dict[str, str]:
 
 def check_version(claude: str, wanted: str) -> None:
     try:
-        done = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=30)
+        done = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.TimeoutExpired):
         raise TriageFailed("Claude Code is not installed on this node") from None
     found = (done.stdout.split() or ["nothing"])[0]
     if found != wanted:
         raise TriageFailed(f"Claude Code {wanted} is required, found {found}")
+
+
+def check_mcp_config(mcp_config: Path, env: dict) -> None:
+    """Claude Code keeps an unset ${VAR} as literal text, so catch it first."""
+    wanted = set(re.findall(r"\$\{(\w+)", mcp_config.read_text("utf-8")))
+    missing = sorted(name for name in wanted if not env.get(name))
+    if missing:
+        raise TriageFailed(f"not set: {', '.join(missing)}")
+    if "GITHUB_MCP_IMAGE" in wanted and not re.search(r"@sha256:[0-9a-f]{64}$", env["GITHUB_MCP_IMAGE"]):
+        raise TriageFailed("GITHUB_MCP_IMAGE must be pinned by digest (name@sha256:...)")
 
 
 def run_claude(command: list[str], env: dict, timeout: int) -> dict:
@@ -152,6 +163,7 @@ def triage(ctx: Context, config: dict, audit_log: Path, claude: str, mcp_config:
     check_version(claude, limits["version"])
     with tempfile.TemporaryDirectory(prefix="triage-") as home:
         env = build_env(home, audit_log)
+        check_mcp_config(mcp_config, env)
         answer = run_claude(build_command(claude, ctx, config, mcp_config), env, limits["timeout_seconds"])
 
     result = {"cost_usd": answer.get("total_cost_usd"), "turns": answer.get("num_turns")}
