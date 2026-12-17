@@ -221,3 +221,24 @@ def test_every_readme_step_shows_its_layer():
     assert len(steps) == text.count("\n### Step ") == 16
     assert steps == {number: layer.lower() for number, layer in table.items()}
     assert len(re.findall(banner + "Setup", text)) == text.count("\n### Setup ")
+
+
+def test_local_setup_is_documented():
+    """The setup script, its functions and the Dockerfile say what they do."""
+    script = (ROOT / "local" / "setup.ps1").read_text()
+    assert script.isascii(), "Windows PowerShell 5.1 misreads other characters"
+    assert script.startswith("<#\n.SYNOPSIS")
+    for name in re.findall(r"^    \[[\w\[\]]+\]\$(\w+)", script.split("\n)\n")[0], re.MULTILINE):
+        assert f".PARAMETER {name}\n" in script, f"{name} is not described"
+    for name, body in re.findall(r"^function ([\w-]+) \{\n(.*?)^\}", script, re.MULTILINE | re.DOTALL):
+        assert body.startswith("    <#\n    .SYNOPSIS\n"), f"{name} has no help"
+        params = re.search(r"param\((.*)\)\n", body)
+        for param in re.findall(r"\]\$(\w+)", params.group(1) if params else ""):
+            assert f".PARAMETER {param}\n" in body, f"{name}: {param} is not described"
+    assert (ROOT / "local" / "Dockerfile").read_text().startswith("# Layer:")
+
+
+def test_the_login_is_kept_outside_the_repo():
+    """The setup script saves the Claude login where Git and the agent can't reach it."""
+    script = (ROOT / "local" / "setup.ps1").read_text()
+    assert "$EnvFile = Join-Path $env:LOCALAPPDATA" in script

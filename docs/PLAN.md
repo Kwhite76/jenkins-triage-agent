@@ -11,6 +11,7 @@ Changes made while building:
 - **Slack blocks set `verbatim`**, or Slack turns a plain `@here` into a real one.
 - **Two small files were added:** `triage/context.py` (parameter checks and links) and `triage/report.py` (checks on the agent's answer).
 - **`evals/replay_mcp.py` was added**, so the evals can run without a Jenkins.
+- **`local/` was added**, because the runner needs Linux (file locks and process groups) and the first user is on Windows.
 - **Everything is documented, and `tests/test_docs.py` enforces it.** The README labels every step by layer.
 
 The rest of this file is the plan as approved.

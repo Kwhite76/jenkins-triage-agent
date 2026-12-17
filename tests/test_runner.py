@@ -180,7 +180,8 @@ def test_bad_output_is_reported_as_failed(fake_claude, go, body, reason):
 def test_api_error_is_not_mistaken_for_an_answer(fake_claude, go, report):
     """is_error wins, even when the subtype says success."""
     # The docs note that subtype stays "success" when an API error ends the run.
-    assert go(fake_claude(answer(report, is_error=True)))["status"] == "failed"
+    result = go(fake_claude(answer(report, is_error=True, result="Invalid API key")))
+    assert result["status"] == "failed" and "Invalid API key" in result["reason"]
 
 
 def test_timeout_kills_the_process_and_its_children(fake_claude, go, tmp_path):

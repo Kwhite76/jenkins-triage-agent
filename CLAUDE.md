@@ -50,6 +50,7 @@ A listed test still needs checking. It can fail for a real reason.
 | `config/` | Settings, schema, allowlist and MCP servers |
 | `.claude/` | Skill, subagents and hooks |
 | `evals/` | Past failures and scoring |
+| `local/` | First-time setup on Windows, with Docker |
 
 ## Working on this repo
 

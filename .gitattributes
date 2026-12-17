@@ -1,0 +1,3 @@
+# Keep Unix line endings on Windows too, because these files run inside Linux containers.
+* text=auto eol=lf
+*.png binary

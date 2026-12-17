@@ -258,7 +258,10 @@ def triage(ctx: Context, config: dict, audit_log: Path, claude: str, mcp_config:
     result = {"cost_usd": answer.get("total_cost_usd"), "turns": answer.get("num_turns")}
     try:
         if answer.get("is_error") or "structured_output" not in answer:
-            raise TriageFailed(f"Claude Code returned no report ({answer.get('subtype', 'unknown')})")
+            # On an error, such as a bad login, "result" holds the explanation.
+            detail = str(answer.get("result") or "") if answer.get("is_error") else ""
+            detail = redact(" ".join(detail.split()))[:200] or answer.get("subtype", "unknown")
+            raise TriageFailed(f"Claude Code returned no report ({detail})")
         check_audit_log(audit_log)
         report = validate_report(answer["structured_output"], link_prefixes(config, ctx))
     except (TriageFailed, InvalidReport) as exc:

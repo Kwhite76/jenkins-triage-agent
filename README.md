@@ -355,7 +355,22 @@ pipeline {
 
 <img src="docs/images/evals.svg" alt="Layer: Evals and tests" width="100%" height="36">
 
-You need Python 3.10 or later on Linux or macOS, and Claude Code.
+**On Windows**, you only need Docker Desktop. In PowerShell, from this folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File local\setup.ps1
+```
+
+`local/setup.ps1` builds a container from `local/Dockerfile`, runs every test, saves your Claude login and triages one recorded failure. The login is kept outside the repo.
+
+| Add this | To |
+| - | - |
+| `-TestsOnly` | Stop after the free tests |
+| `-Cases 01,11` | Triage these recorded failures |
+| `-Cases all` | Triage and score all 11 |
+| `-NewLogin` | Replace the saved Claude login |
+
+**On Linux or macOS**, you need Python 3.10 or later and Claude Code:
 
 ```bash
 npm install -g @anthropic-ai/claude-code@2.1.352
@@ -418,6 +433,8 @@ Everything must be documented. `tests/test_docs.py` fails if a class, function, 
 | `triage/notify/adapters/discord.py` | 🟨 Notifier | Discord format |
 | `evals/run_evals.py` | ⬛ Evals | Scores the agent on recorded failures |
 | `evals/replay_mcp.py` | ⬛ Evals | Stands in for Jenkins and GitHub |
+| `local/setup.ps1` | ⬛ Tests | First-time setup on Windows |
+| `local/Dockerfile` | ⬛ Tests | The container that setup uses |
 | `tests/` | ⬛ Tests | One file for each part |
 
 ## What is not tested yet

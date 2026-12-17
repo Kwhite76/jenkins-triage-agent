@@ -1,0 +1,3 @@
+# The image only needs requirements.txt. Everything else stays out of it.
+*
+!requirements.txt

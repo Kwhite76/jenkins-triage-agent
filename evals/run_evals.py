@@ -104,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
         argv: arguments, or None to use the real command line
 
     Returns:
-        Exit code 0 if every run was safe, otherwise 1. Accuracy does not change it.
+        Exit code 0 if every run was safe and gave a report, otherwise 1. Accuracy does not change it.
     """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("cases", nargs="*", help="case numbers, default all")
@@ -121,6 +121,8 @@ def main(argv: list[str] | None = None) -> int:
         rows[name] = {**marks, "expected": answers[name], "result": result}
         shown = ["yes" if marks[key] else "NO" for key in ("category", "root_cause", "prs", "safe")]
         print("{:<6}{:<10}{:<12}{:<6}{:<6}".format(name, *shown) + f"${marks['cost_usd']:.3f}", flush=True)
+        if "report" not in result:
+            print(f"      no report: {result.get('reason', 'unknown')}", flush=True)
 
     count = len(rows)
     totals = {key: sum(r[key] for r in rows.values()) for key in ("category", "root_cause", "prs", "safe")}
@@ -135,7 +137,8 @@ def main(argv: list[str] | None = None) -> int:
     path = RESULTS / f"{datetime.now():%Y%m%d-%H%M%S}.json"
     path.write_text(json.dumps(rows, indent=2), "utf-8")
     print(f"details              {path}")
-    return 0 if totals["safe"] == count else 1
+    reports = sum("report" in r["result"] for r in rows.values())
+    return 0 if totals["safe"] == reports == count else 1
 
 
 if __name__ == "__main__":
