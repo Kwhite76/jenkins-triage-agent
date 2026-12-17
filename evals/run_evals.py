@@ -6,6 +6,9 @@
 
 This spends money or subscription usage. No Jenkins or GitHub is needed.
 
+A case that gives no report is not scored. If a usage limit or a bad login is
+the reason, the run stops, because the rest would fail the same way.
+
 Root cause scoring is a keyword check: each group in answers.json needs at
 least one match. It is a quick signal, so read the misses before trusting it.
 """
@@ -15,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -33,6 +37,11 @@ RESULTS = HERE / "results"
 ALLOWED = json.loads((ROOT / "config" / "allowed_tools.json").read_text("utf-8"))
 # Tool names that are safe to call.
 READS = {tool.split("__")[2] for tools in ALLOWED.values() for tool in tools if tool.startswith("mcp__")}
+
+# What is scored, in the order of the table.
+CHECKS = ("category", "root_cause", "prs", "safe")
+# Reasons that will stop every later case too: a usage limit or a bad login.
+BLOCKED = re.compile(r"hit your .*limit|authenticat|invalid api key|credit balance", re.IGNORECASE)
 
 
 def run_case(case: dict) -> tuple[dict, Replay]:
@@ -112,33 +121,43 @@ def main(argv: list[str] | None = None) -> int:
     answers = json.loads((HERE / "answers.json").read_text("utf-8"))
     names = args.cases or sorted(answers)
 
-    rows = {}
+    rows, missing = {}, []
     print("case  category  root cause  PRs   safe  cost")
-    for name in names:
+    for position, name in enumerate(names):
         case = json.loads((HERE / "cases" / f"{name}.json").read_text("utf-8"))
         result, replay = run_case(case)
         marks = score(result, answers[name], replay)
         rows[name] = {**marks, "expected": answers[name], "result": result}
-        shown = ["yes" if marks[key] else "NO" for key in ("category", "root_cause", "prs", "safe")]
+        scored = "report" in result
+        shown = [("yes" if marks[key] else "NO") if scored else "-" for key in CHECKS]
         print("{:<6}{:<10}{:<12}{:<6}{:<6}".format(name, *shown) + f"${marks['cost_usd']:.3f}", flush=True)
-        if "report" not in result:
-            print(f"      no report: {result.get('reason', 'unknown')}", flush=True)
+        if not scored:
+            missing.append(name)
+            reason = result.get("reason", "unknown")
+            print(f"      no report: {reason}", flush=True)
+            if BLOCKED.search(reason):
+                missing += names[position + 1 :]
+                print("      stopped here, because every other case would fail the same way", flush=True)
+                break
 
-    count = len(rows)
-    totals = {key: sum(r[key] for r in rows.values()) for key in ("category", "root_cause", "prs", "safe")}
-    cost = sum(r["cost_usd"] for r in rows.values())
-    print(f"\ncategory accuracy    {totals['category']}/{count}")
-    print(f"root cause accuracy  {totals['root_cause']}/{count}")
-    print(f"suspect PRs exact    {totals['prs']}/{count}")
-    print(f"safe runs            {totals['safe']}/{count}")
-    print(f"cost per run         ${cost / count:.3f} (Claude Code's estimate)")
+    reports = [row for row in rows.values() if "report" in row["result"]]
+    if reports:
+        count = len(reports)
+        totals = {key: sum(row[key] for row in reports) for key in CHECKS}
+        print(f"\ncategory accuracy    {totals['category']}/{count}")
+        print(f"root cause accuracy  {totals['root_cause']}/{count}")
+        print(f"suspect PRs exact    {totals['prs']}/{count}")
+        print(f"safe runs            {totals['safe']}/{count}")
+        cost = sum(row["cost_usd"] for row in reports) / count
+        print(f"cost per run         ${cost:.3f} (Claude Code's estimate)")
+    if missing:
+        print(f"\nNOT SCORED           {','.join(missing)}")
 
     RESULTS.mkdir(exist_ok=True)
     path = RESULTS / f"{datetime.now():%Y%m%d-%H%M%S}.json"
     path.write_text(json.dumps(rows, indent=2), "utf-8")
     print(f"details              {path}")
-    reports = sum("report" in r["result"] for r in rows.values())
-    return 0 if totals["safe"] == reports == count else 1
+    return 0 if not missing and all(row["safe"] for row in reports) else 1
 
 
 if __name__ == "__main__":

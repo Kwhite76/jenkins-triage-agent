@@ -26,11 +26,14 @@
   "history-checker": [
     "mcp__jenkins__getJob",
     "mcp__jenkins__getBuild",
+    "mcp__jenkins__getBuildScm",
     "mcp__jenkins__searchBuildLog",
     "mcp__jenkins__getTestResults",
     "mcp__jenkins__getFlakyFailures"
   ],
   "verifier": [
+    "mcp__jenkins__getBuild",
+    "mcp__jenkins__getBuildScm",
     "mcp__jenkins__searchBuildLog",
     "mcp__jenkins__getBuildLog",
     "mcp__github__get_commit",

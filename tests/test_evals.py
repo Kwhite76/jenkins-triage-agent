@@ -106,3 +106,16 @@ def test_a_run_without_a_report_is_not_a_success(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(run_evals, "RESULTS", tmp_path)
     assert run_evals.main(["05"]) == 1
     assert "no report: Claude Code returned no report" in capsys.readouterr().out
+
+
+def test_a_usage_limit_stops_the_run_and_is_not_scored(monkeypatch, capsys, tmp_path, report):
+    """Cases after a usage limit are listed as not scored, never as wrong or safe."""
+    limit = {"status": "failed", "reason": "Claude Code returned no report (You've hit your 5-hour limit)"}
+    results = iter([{"status": "ok", "report": report, "cost_usd": 0.5}, limit])
+    monkeypatch.setattr(run_evals, "run_case", lambda case: (next(results), Replay(case)))
+    monkeypatch.setattr(run_evals, "RESULTS", tmp_path)
+    assert run_evals.main(["01", "02", "03", "04"]) == 1
+    out = capsys.readouterr().out
+    assert "category accuracy    1/1" in out and "safe runs            1/1" in out
+    assert "cost per run         $0.500" in out
+    assert "NOT SCORED           02,03,04" in out

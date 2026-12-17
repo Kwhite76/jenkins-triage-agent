@@ -7,7 +7,7 @@
 
     Works through four steps and stops with a plain message if one fails:
 
-      1. Check that Docker Desktop is running.
+      1. Check that Docker Desktop is running, and open it if it is not.
       2. Build the container that holds Python and Claude Code.
       3. Run every test. This is free and needs no login.
       4. Save your Claude login and triage one recorded failure with it.
@@ -23,6 +23,9 @@
 .PARAMETER TestsOnly
     Stop after step 3.
 
+.PARAMETER SkipTests
+    Skip step 3, if the tests already passed.
+
 .PARAMETER NewLogin
     Ask for the Claude login again, replacing the saved one.
 
@@ -32,6 +35,7 @@
 param(
     [string[]]$Cases = @('01'),
     [switch]$TestsOnly,
+    [switch]$SkipTests,
     [switch]$NewLogin
 )
 
@@ -68,31 +72,77 @@ function Stop-Setup {
     exit 1
 }
 
-function Test-Docker {
+function Get-DockerOs {
     <#
     .SYNOPSIS
-        Check that Docker answers and runs Linux containers.
+        Ask Docker which kind of containers it runs.
     .OUTPUTS
-        True if it does.
+        linux or windows, or empty text if Docker does not answer.
     #>
     # Windows PowerShell turns Docker's messages into errors unless they are let through.
     $ErrorActionPreference = 'Continue'
     $os = docker info --format '{{.OSType}}' 2>$null
-    return ($LASTEXITCODE -eq 0 -and "$os".Trim() -eq 'linux')
+    if ($LASTEXITCODE -ne 0) { return '' }
+    return "$os".Trim()
 }
 
-function Read-Secret {
+function Start-DockerDesktop {
     <#
     .SYNOPSIS
-        Ask for a secret without showing it.
-    .PARAMETER Prompt
-        What to ask.
-    .OUTPUTS
-        The secret, without spaces around it.
+        Open Docker Desktop and wait up to three minutes for it to answer.
     #>
-    param([string]$Prompt)
-    $secure = Read-Host -Prompt $Prompt -AsSecureString
-    return (New-Object System.Net.NetworkCredential('', $secure)).Password.Trim()
+    $app = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
+    if (-not (Test-Path $app)) { return }
+    Write-Host 'Docker is not answering, so Docker Desktop is being opened.'
+    Write-Host 'If its window asks you something, such as accepting its terms, answer it there.'
+    Start-Process -FilePath $app
+    $deadline = (Get-Date).AddMinutes(3)
+    while ((Get-Date) -lt $deadline -and -not (Get-DockerOs)) {
+        Write-Host '.' -NoNewline
+        Start-Sleep -Seconds 3
+    }
+    Write-Host ''
+}
+
+function Show-DockerProblem {
+    <#
+    .SYNOPSIS
+        Print Docker's own explanation of why it does not answer.
+    #>
+    $ErrorActionPreference = 'Continue'
+    Write-Host 'Docker says:'
+    docker version 2>&1 | ForEach-Object { Write-Host "  $_" }
+}
+
+function Read-ClipboardSecret {
+    <#
+    .SYNOPSIS
+        Read a Claude login from the clipboard, so a token that wraps stays whole.
+    .DESCRIPTION
+        A typed prompt ends at the first line break, which cuts a wrapped token short.
+        The login is never shown, and the clipboard is overwritten afterwards.
+    .PARAMETER Prefix
+        How the login must start.
+    .OUTPUTS
+        The login. The script stops after three failed tries.
+    #>
+    param([string]$Prefix)
+    foreach ($try in 1..3) {
+        $null = Read-Host -Prompt 'Copy it now. Then press Enter here, without pasting'
+        $text = "$(Get-Clipboard -Raw)" -replace '\s', ''
+        if ($text -notmatch "^${Prefix}[\w-]+\z") {
+            Write-Host "The clipboard does not hold just a login that starts with $Prefix. Copy only the token." -ForegroundColor Yellow
+        }
+        elseif ($text.Length -lt 90) {
+            Write-Host "That is only $($text.Length) characters, so part of it is missing. Copy every line of it." -ForegroundColor Yellow
+        }
+        else {
+            Set-Clipboard -Value ' '
+            Write-Host "Got all $($text.Length) characters. The clipboard was cleared."
+            return $text
+        }
+    }
+    Stop-Setup 'No login was saved. Run this script again with -NewLogin.'
 }
 
 function Save-Login {
@@ -101,29 +151,27 @@ function Save-Login {
         Ask how to log in to Claude and save the answer in $EnvFile.
     #>
     Write-Host 'How should the agent log in to Claude?'
-    Write-Host '  1  Claude subscription (Pro, Max, Team or Enterprise)'
-    Write-Host '  2  API key from the Claude Console'
-    $choice = (Read-Host -Prompt 'Type 1 or 2').Trim()
+    Write-Host '  1  Claude subscription: sign in now and get a token'
+    Write-Host '  2  Claude subscription: I already have a token from "claude setup-token"'
+    Write-Host '  3  API key from the Claude Console'
+    $choice = (Read-Host -Prompt 'Type 1, 2 or 3').Trim()
+    if ($choice -notin '1', '2', '3') { Stop-Setup 'Please run this script again and type 1, 2 or 3.' }
     if ($choice -eq '1') {
         Write-Host ''
         Write-Host 'Claude Code now shows a link. Open it, sign in, and paste the code back here.'
-        Write-Host 'It then prints a long token. Copy that token for the next question.'
+        Write-Host 'It then prints a long token that starts with sk-ant-oat. That token is what you copy next.'
         Write-Host ''
         docker run --rm -it $Image claude setup-token
         if ($LASTEXITCODE -ne 0) { Stop-Setup 'The Claude sign-in did not finish. Run this script again.' }
-        $name = 'CLAUDE_CODE_OAUTH_TOKEN'
-        $value = Read-Secret 'Paste the token (it stays hidden), then press Enter'
     }
-    elseif ($choice -eq '2') {
+    if ($choice -eq '3') {
         $name = 'ANTHROPIC_API_KEY'
-        $value = Read-Secret 'Paste the API key (it stays hidden), then press Enter'
+        $value = Read-ClipboardSecret 'sk-ant-api'
     }
     else {
-        Stop-Setup 'Please run this script again and type 1 or 2.'
+        $name = 'CLAUDE_CODE_OAUTH_TOKEN'
+        $value = Read-ClipboardSecret 'sk-ant-oat'
     }
-    # A token copied from a narrow window can contain line breaks or spaces.
-    $value = $value -replace '\s', ''
-    if ($value.Length -lt 20) { Stop-Setup 'That is too short to be a login. Nothing was saved. Run this script again.' }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $EnvFile) | Out-Null
     Set-Content -Path $EnvFile -Value "$name=$value" -Encoding Ascii
     Write-Host "Saved in $EnvFile"
@@ -146,8 +194,14 @@ Write-Step '1 of 4: Docker'
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     Stop-Setup 'Docker was not found. Install Docker Desktop, then open a new PowerShell window.'
 }
-if (-not (Test-Docker)) {
-    Stop-Setup 'Docker is not answering, or is set to Windows containers. Start Docker Desktop, wait until it says it is running, then run this script again.'
+if (-not (Get-DockerOs)) { Start-DockerDesktop }
+$os = Get-DockerOs
+if (-not $os) {
+    Show-DockerProblem
+    Stop-Setup 'Docker still does not answer. Look at the Docker Desktop window, then run this script again.'
+}
+if ($os -ne 'linux') {
+    Stop-Setup 'Docker is set to Windows containers. Right-click the Docker icon by the clock, choose "Switch to Linux containers", then run this script again.'
 }
 Write-Host 'Docker is running.'
 
@@ -157,8 +211,13 @@ docker build --build-arg "CLAUDE_VERSION=$($settings.claude.version)" --file (Jo
 if ($LASTEXITCODE -ne 0) { Stop-Setup 'The container did not build. The lines above say why.' }
 
 Write-Step '3 of 4: Run every test (about two minutes, free)'
-Invoke-InContainer -Command @('python', '-m', 'pytest', '-q', '-p', 'no:cacheprovider')
-if ($LASTEXITCODE -ne 0) { Stop-Setup 'Some tests failed. The lines above say which.' }
+if ($SkipTests) {
+    Write-Host 'Skipped.'
+}
+else {
+    Invoke-InContainer -Command @('python', '-m', 'pytest', '-q', '-p', 'no:cacheprovider')
+    if ($LASTEXITCODE -ne 0) { Stop-Setup 'Some tests failed. The lines above say which.' }
+}
 if ($TestsOnly) {
     Write-Host 'Done. Run this script again without -TestsOnly to try a real model.' -ForegroundColor Green
     exit 0
@@ -170,7 +229,7 @@ if ($NewLogin -or -not (Test-Path $EnvFile)) { Save-Login }
 $names = @($Cases | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($names -contains 'all') { $names = @() }
 Invoke-InContainer -DockerOptions @('--env-file', $EnvFile) -Command (@('python', '-m', 'evals.run_evals') + $names)
-if ($LASTEXITCODE -ne 0) { Stop-Setup 'The run was not clean. See the table above and the newest file in evals\results.' }
+if ($LASTEXITCODE -ne 0) { Stop-Setup 'Not every case was scored. The table above says why. For a login problem, run this script again with -NewLogin. For a usage limit, wait until it resets and pass the cases listed as NOT SCORED to -Cases.' }
 
 Write-Host ''
 Write-Host 'Setup finished. Details are in evals\results.' -ForegroundColor Green

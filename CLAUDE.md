@@ -18,7 +18,7 @@ This repo finds the likely cause of a failed Jenkins build and returns it as JSO
 | - | - |
 | `code` | A change to the product code broke the build or a test that was right to fail |
 | `test` | The test itself is wrong or out of date |
-| `flaky` | The same code both passes and fails |
+| `flaky` | The same failure comes and goes with no related change. The best proof is one commit that both passed and failed |
 | `infrastructure` | Agent, disk, memory, network or an outside service |
 | `config` | Pipeline, environment variable, credential or settings problem |
 | `dependency` | A library, image or package version changed or is missing |

@@ -3,7 +3,7 @@
 When a Jenkins job fails, this agent finds the likely cause and reports it to Teams, Slack or Discord. It diagnoses only: it never edits code, pushes, reruns jobs or changes Jenkins.
 
 > [!WARNING]
-> Built and tested without a live Jenkins, GitHub or Claude model. See [What is not tested yet](#what-is-not-tested-yet).
+> Tried with a real Claude model on recorded failures, but not yet with a live Jenkins or GitHub. See [What is not tested yet](#what-is-not-tested-yet).
 
 **Contents:** [The layers](#the-layers) · [The steps at a glance](#the-steps-at-a-glance) · [Every step](#every-step) · [Setup](#setup) · [Try it without Jenkins](#try-it-without-jenkins) · [Changing things](#changing-things) · [Every file](#every-file) · [What is not tested yet](#what-is-not-tested-yet)
 
@@ -195,7 +195,7 @@ Two subagents run at the same time, both starting from the error in step 9.
 | Subagent | Question | Can use |
 | - | - | - |
 | **change-investigator** | Did a change since the last passing build cause this? | Jenkins builds and change sets; GitHub commits, PRs and files |
-| **history-checker** | Has this happened before? | Jenkins builds, log search, test and flaky results |
+| **history-checker** | Has this happened before, and on the same commit? | Jenkins builds and their commits, log search, test and flaky results |
 
 - **Files:** `.claude/agents/change-investigator.md`, `.claude/agents/history-checker.md`
 
@@ -206,7 +206,7 @@ Two subagents run at the same time, both starting from the error in step 9.
 **verifier** gets the conclusion and the evidence, but not how sure the main agent is. It checks that each excerpt exists and looks for a better explanation.
 
 - **Returns:** a verdict, and high, medium or low confidence
-- **Can use:** Jenkins log search and log pages; GitHub commits and PRs
+- **Can use:** Jenkins builds and their commits, log search and log pages; GitHub commits and PRs
 - **Files:** `.claude/agents/verifier.md`
 
 <img src="docs/images/agent.svg" alt="Layer: Agent" width="100%" height="36">
@@ -300,6 +300,9 @@ Do these in order. Each one says which layer it sets up.
 | `triage-slack-webhook` | Secret text | Slack incoming webhook URL | 🟨 Notifier |
 | `triage-discord-webhook` | Secret text | Discord webhook URL | 🟨 Notifier |
 
+> [!TIP]
+> Use an API key for a shared Jenkins. With a subscription token, triage stops working whenever that person's plan limit runs out, and the channel gets "Triage failed" until it resets.
+
 <img src="docs/images/jenkins.svg" alt="Layer: Jenkins" width="100%" height="36">
 
 ### Setup 4: Global variables
@@ -366,6 +369,7 @@ powershell -ExecutionPolicy Bypass -File local\setup.ps1
 | Add this | To |
 | - | - |
 | `-TestsOnly` | Stop after the free tests |
+| `-SkipTests` | Skip the tests, if they already passed |
 | `-Cases 01,11` | Triage these recorded failures |
 | `-Cases all` | Triage and score all 11 |
 | `-NewLogin` | Replace the saved Claude login |
@@ -439,7 +443,7 @@ Everything must be documented. `tests/test_docs.py` fails if a class, function, 
 
 ## What is not tested yet
 
-- **A real model.** Accuracy and cost are unknown until you run the evals.
+- **Accuracy, beyond a first look.** On 2026-12-17 a real model was scored on cases 01 to 06: category 5/6, root cause 6/6, related PRs 6/6, about $0.16 a run. The miss, case 04, led to a fix that has not been scored yet. Cases 07 to 11, including the prompt injection, have not run with a real model.
 - **Your failures.** The 11 eval cases are synthetic. Replace them with 10 to 20 real ones.
 - **A real Jenkins.** The trigger ran on plain Groovy with stand-in steps. The `Jenkinsfile` was only checked for valid Groovy.
 - **Real tool schemas.** The replay server uses the tool names from the Jenkins plugin and GitHub docs, with simplified arguments.
