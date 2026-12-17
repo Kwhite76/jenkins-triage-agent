@@ -1,0 +1,164 @@
+"""The hooks as plain programs. tests/test_cli.py runs them inside Claude Code."""
+
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from triage.redact import MASK, redact, redact_all
+from triage.run import ROOT
+
+HOOKS = ROOT / ".claude" / "hooks"
+
+
+@pytest.fixture
+def hook(tmp_path):
+    log = tmp_path / "audit.jsonl"
+
+    def call(name, payload, **env):
+        env = {"PATH": os.environ["PATH"], "TRIAGE_AUDIT_LOG": str(log), **env}
+        body = payload if isinstance(payload, str) else json.dumps(payload)
+        done = subprocess.run(
+            [sys.executable, str(HOOKS / name)],
+            input=body,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        entries = [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
+        return done, entries
+
+    return call
+
+
+def event(tool, agent=None, **args):
+    data = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": args}
+    return data | ({"agent_id": "a1", "agent_type": agent} if agent else {})
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        event("mcp__jenkins__getBuild"),
+        event("StructuredOutput"),
+        event("Agent", subagent_type="verifier"),
+        event("Skill", skill="triage-build"),
+        event("mcp__jenkins__searchBuildLog", agent="log-analyst"),
+        event("mcp__github__get_commit", agent="change-investigator"),
+    ],
+    ids=lambda c: c["tool_name"],
+)
+def test_allowed_calls_pass_silently(hook, call):
+    done, entries = hook("allowlist.py", call)
+    assert (done.returncode, done.stdout, entries) == (0, "", [])
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        event("Bash", command="ls"),
+        event("mcp__jenkins__triggerBuild"),
+        event("mcp__jenkins__getBuild2"),
+        event("MCP__JENKINS__GETBUILD"),
+        event("mcp__jenkins__searchBuildLog"),
+        event("mcp__github__get_commit", agent="log-analyst"),
+        event("mcp__jenkins__getBuild", agent="main"),
+        event("mcp__jenkins__getBuild", agent="general-purpose"),
+        event("Read", agent="verifier", file_path="CLAUDE.md"),
+        event("Agent", subagent_type="Explore"),
+        event("Agent"),
+        event("Skill", skill="other"),
+    ],
+    ids=lambda c: f"{c.get('agent_type', 'main')}-{c['tool_name']}",
+)
+def test_other_calls_are_denied_and_logged(hook, call):
+    done, entries = hook("allowlist.py", call)
+    assert done.returncode == 0
+    assert json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert entries[0]["event"] == "denied"
+
+
+@pytest.mark.parametrize("payload", ["", "not json", "[]", "{}"])
+def test_bad_input_blocks(hook, payload):
+    done, _ = hook("allowlist.py", payload)
+    assert done.returncode == 2
+
+
+def test_denial_that_cannot_be_logged_still_blocks(hook):
+    done, _ = hook("allowlist.py", event("Bash"), TRIAGE_AUDIT_LOG="/nope/audit")
+    assert done.returncode == 2
+
+
+def test_audit_entry(hook):
+    call = event("mcp__jenkins__searchBuildLog", agent="log-analyst", pattern="password=hunter2 in log")
+    done, entries = hook("audit.py", call | {"hook_event_name": "PostToolUse"})
+    assert done.returncode == 0
+    entry = entries[0]
+    assert entry["event"] == "used" and entry["agent"] == "log-analyst"
+    assert entry["tool"] == "mcp__jenkins__searchBuildLog"
+    assert entry["args"] == {"pattern": f"password={MASK} in log"}
+    assert entry["time"].endswith("+00:00")
+
+
+def test_audit_removes_secrets_it_holds_and_shortens(hook):
+    call = event("Read", a="x my-odd-value y", b="z" * 9000) | {"hook_event_name": "PostToolUseFailure"}
+    _, entries = hook("audit.py", call, JENKINS_MCP_AUTH="my-odd-value")
+    assert entries[0]["event"] == "failed"
+    assert entries[0]["args"]["a"] == f"x {MASK} y"
+    assert len(entries[0]["args"]["b"]) < 600
+
+
+SAMPLES = [
+    "ghp_" + "a" * 36,
+    "github_pat_" + "A1" * 20,
+    "sk-ant-api03-" + "b" * 20,
+    "AKIA" + "ABCDEFGH12345678",
+    "xoxb-" + "1" * 12 + "-abcdef",
+    "eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl",
+    "https://hooks.slack.com/services/T0/B0/xyz",
+    "https://discord.com/api/webhooks/123/abc",
+    "https://prod-1.westus.logic.azure.com:443/workflows/x?sig=abc",
+    "https://default1.2.environment.api.powerplatform.com:443/powerautomate/x?sig=abc",
+    "-----BEGIN RSA PRIVATE KEY-----\nMIIE\nxyz\n-----END RSA PRIVATE KEY-----",
+]
+
+
+@pytest.mark.parametrize("secret", SAMPLES, ids=lambda s: s[:14])
+def test_known_secret_shapes(secret):
+    assert redact(f"before {secret} after", []) == f"before {MASK} after"
+
+
+@pytest.mark.parametrize(
+    "line, hidden",
+    [
+        ("DB_PASSWORD=s3cr3t!", "s3cr3t!"),
+        ('"api_key": "abc def"', "abc def"),
+        ('{\\"token\\": \\"abc123\\"}', "abc123"),
+        ("Authorization: Bearer abcdef123456", "abcdef123456"),
+        ("git clone https://bob:pa55w0rd@github.com/a/b", "pa55w0rd"),
+        ("export AWS_SECRET_ACCESS_KEY=abcd/efgh+1", "abcd/efgh"),
+    ],
+)
+def test_secrets_in_context(line, hidden):
+    assert hidden not in redact(line, [])
+    assert MASK in redact(line, [])
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "java.lang.NullPointerException at Foo.java:88",
+        "https://jenkins.example/job/a/42/console",
+        "expected token but found EOF",
+        "commit 3f2a9c1d4e5f60718293a4b5c6d7e8f901234567",
+    ],
+)
+def test_ordinary_lines_survive(line):
+    assert redact(line, []) == line
+
+
+def test_nested_values():
+    assert redact_all({"a": ["password=x1", 3, None]}, []) == {"a": [f"password={MASK}", 3, None]}

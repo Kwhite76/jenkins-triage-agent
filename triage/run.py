@@ -85,6 +85,9 @@ def build_env(home: str, audit_log: Path) -> dict[str, str]:
         "TRIAGE_AUDIT_LOG": str(audit_log),
         "CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS": "1",
         "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "1",
+        # Subagents start in the background by default. The main agent is then
+        # pushed to give its final answer before they have reported back.
+        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
         "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "DISABLE_AUTOUPDATER": "1",

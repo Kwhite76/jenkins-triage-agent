@@ -27,7 +27,8 @@ def fake_claude(tmp_path):
 import json, os, subprocess, sys, time
 if "--version" in sys.argv:
     print("{version} (Claude Code)"); sys.exit()
-json.dump({{"argv": sys.argv, "env": dict(os.environ), "cwd": os.getcwd()}}, open({str(tmp_path / "call.json")!r}, "w"))
+call = {{"argv": sys.argv, "env": dict(os.environ), "cwd": os.getcwd()}}
+json.dump(call, open({str(tmp_path / "call.json")!r}, "w"))
 with open(os.environ["TRIAGE_AUDIT_LOG"], "a") as log:
     for entry in {list(audit)!r}:
         log.write(json.dumps(entry) + "\\n")
