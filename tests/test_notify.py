@@ -15,37 +15,66 @@ from triage.notify import __main__ as cli
 from triage.notify import adapters, base, message
 from triage.notify.base import Response, SendFailed
 
+# Every adapter that exists.
 KINDS = sorted(m.name for m in pkgutil.iter_modules(adapters.__path__))
+# The failed build in these tests.
 CTX = make_context("https://jenkins.example/", "shop/api", 42, "acme/shop")
+# The fields, in the order every platform must show them.
 ORDER = [
     "Build failed", "Category", "Confidence", "Root cause",
     "Top evidence", "Likely related PRs", "Next step",
 ]  # fmt: skip
+# What each platform answers when it takes a message.
 SUCCESS = {
     "slack": Response(200, {}, "ok"),
     "discord": Response(200, {}, '{"id": "1"}'),
     "teams": Response(202, {}, ""),
 }
+# What each platform answers when it is rate limited.
 LIMITED = {
     "slack": Response(429, {"Retry-After": "7"}, "rate_limited"),
     "discord": Response(429, {}, '{"message": "slow down", "retry_after": 7.0, "global": false}'),
     "teams": Response(429, {}, ""),
 }
+# A made-up webhook whose path must never be logged.
 WEBHOOK = "https://hook.example/secret-path"
 
 
 @pytest.fixture(params=KINDS)
 def kind(request):
+    """Repeat the test for every adapter.
+
+    Args:
+        request: pytest's current parameter
+
+    Returns:
+        The adapter's name.
+    """
     return request.param
 
 
 @pytest.fixture
 def adapter(kind):
+    """Load the adapter under test.
+
+    Args:
+        kind: the adapter's name
+
+    Returns:
+        The adapter.
+    """
     return cli.load_adapter(kind)
 
 
 def strings(value):
-    """Every string in a payload, in order."""
+    """Walk a payload and find its text.
+
+    Args:
+        value: any JSON value
+
+    Yields:
+        Every string, in order.
+    """
     if isinstance(value, str):
         yield value
     elif isinstance(value, dict):
@@ -57,6 +86,14 @@ def strings(value):
 
 
 def decoded(payload):
+    """Join a payload's text, with HTML entities undone.
+
+    Args:
+        payload: what would be sent
+
+    Returns:
+        The text.
+    """
     text = "\n".join(strings(payload))
     for entity, char in (("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")):
         text = text.replace(entity, char)
@@ -64,20 +101,38 @@ def decoded(payload):
 
 
 def shown(payload):
-    """Roughly what a reader sees, with escaping undone."""
+    """Show roughly what a reader sees, with all escaping undone.
+
+    Args:
+        payload: what would be sent
+
+    Returns:
+        The text.
+    """
     text = decoded(payload)
     return re.sub(r"\\([^\w\s]|_)", r"\1", text)
 
 
 def build(adapter, report):
+    """Build the payload for a report.
+
+    Args:
+        adapter: the adapter
+        report: a valid report
+
+    Returns:
+        The payload.
+    """
     return adapter.build(message.versions(CTX, report))
 
 
 def test_every_platform_has_fixtures():
+    """A new adapter must come with success and rate limit examples."""
     assert set(KINDS) == set(SUCCESS) == set(LIMITED)
 
 
 def test_normal_result(adapter, report):
+    """Every field is shown, in the agreed order."""
     payload = build(adapter, report)
     text = shown(payload)
     spots = [text.index(label) for label in ORDER[1:]]
@@ -92,6 +147,7 @@ def test_normal_result(adapter, report):
 
 
 def test_very_long_evidence_is_cut_first(adapter, report):
+    """Long evidence is shortened and nothing else is."""
     report["root_cause"] = "R" * 1500
     report["evidence"] = [{**report["evidence"][0], "excerpt": "long line of log output\n" * 80}] * 10
     payload = build(adapter, report)
@@ -105,7 +161,7 @@ def test_very_long_evidence_is_cut_first(adapter, report):
 
 @pytest.mark.parametrize("char", ["&", "<", "*", "\\", "`", "é", "漢", "😀", '"', "_"])
 def test_worst_case_still_keeps_root_cause_and_link(adapter, report, char):
-    """The longest report the schema allows, made of characters that grow when escaped."""
+    """The longest allowed report, in characters that grow when escaped, still fits."""
     report["root_cause"] = char * 1500
     report["suggested_next_step"] = char * 600
     report["evidence"] = [{**report["evidence"][0], "source": char * 900, "excerpt": char * 2000}] * 10
@@ -118,11 +174,20 @@ def test_worst_case_still_keeps_root_cause_and_link(adapter, report, char):
 
 
 def root_cause_of(payload):
+    """Cut out the root cause part of a message.
+
+    Args:
+        payload: what would be sent
+
+    Returns:
+        The text from Root cause to Top evidence.
+    """
     text = decoded(payload)
     return text[text.index("Root cause") : text.index("Top evidence")]
 
 
 def test_root_cause_is_complete_when_slack_splits_it(report):
+    """Splitting over Slack blocks loses nothing and breaks no entity."""
     report["root_cause"] = "<&>" * 500
     slack = cli.load_adapter("slack")
     payload = build(slack, report)
@@ -132,6 +197,7 @@ def test_root_cause_is_complete_when_slack_splits_it(report):
 
 
 def test_special_characters(adapter, report):
+    """Quotes, backslashes, Markdown and emoji show as written. Control characters are gone."""
     nasty = 'a < b && c > d "quoted" \\path *bold* _it_ `tick` ``` [x](http://y) | 日本 😀'
     report["root_cause"] = nasty
     report["evidence"][0]["excerpt"] = f"one\n```\n{nasty}\x00\x1b[31m\u202e"
@@ -141,13 +207,16 @@ def test_special_characters(adapter, report):
     assert not re.search(r"[\x00-\x08\x1b\u202e]", "".join(strings(payload)))
 
 
+# Every kind of mention on the three platforms.
 MENTIONS = (
     "@everyone @here @channel @EVERYONE <!channel> <!here> <!subteam^S1> <@U123> <@&99> <#C1> <at>Bob</at>"
 )
+# A mention that would still notify someone.
 LIVE = re.compile(r"@(everyone|here|channel)|<[@!#]|</?at\b", re.IGNORECASE)
 
 
 def test_mentions_are_harmless_everywhere(adapter, report):
+    """No mention survives in any field on any platform."""
     report["root_cause"] = report["suggested_next_step"] = MENTIONS
     report["evidence"][0].update(source=MENTIONS, excerpt=f"INFO starting\n{MENTIONS}")
     report["suspect_prs"][0].update(title=MENTIONS, file=MENTIONS, reason=MENTIONS)
@@ -157,15 +226,18 @@ def test_mentions_are_harmless_everywhere(adapter, report):
 
 
 def test_discord_allows_no_mentions(report):
+    """Discord is told to notify nobody."""
     assert build(cli.load_adapter("discord"), report)["allowed_mentions"] == {"parse": []}
 
 
 def test_slack_does_not_auto_link_names(report):
+    """Slack is told not to turn plain names into mentions."""
     blocks = build(cli.load_adapter("slack"), report)["blocks"]
     assert all(b["text"]["verbatim"] is True for b in blocks)
 
 
 def test_teams_puts_untrusted_text_only_where_markdown_is_off(report):
+    """The agent's text never reaches a Teams element that reads Markdown."""
     for target in (report["evidence"][0], report["suspect_prs"][0]):
         for key in ("source", "excerpt", "title", "file", "reason"):
             if key in target:
@@ -178,12 +250,14 @@ def test_teams_puts_untrusted_text_only_where_markdown_is_off(report):
 
 
 def test_a_link_cannot_break_out(adapter, report):
+    """Brackets in a link can't start a second link."""
     report["evidence"][0]["link"] = "https://jenkins.example/x) [click](https://evil.example/|y>"
     text = "\n".join(strings(build(adapter, report)))
     assert "https://jenkins.example/x%29%20%5Bclick%5D%28https://evil.example/%7Cy%3E" in text
 
 
 def test_missing_output_message(adapter):
+    """The "Triage failed" message has the build link and the reason."""
     payload = adapter.build([message.failed(CTX, "the triage run left no usable result")])
     text = shown(payload)
     assert adapter.fits(payload)
@@ -191,12 +265,35 @@ def test_missing_output_message(adapter):
 
 
 class Wire:
-    """A fake network that gives these answers in turn."""
+    """A fake network that gives these answers in turn.
+
+    Attributes:
+        answers: answers still to give
+        sent: (address, bytes) of each request
+        waits: seconds waited between tries
+    """
 
     def __init__(self, *answers):
+        """Set the answers.
+
+        Args:
+            answers: Response objects, or exceptions to raise
+        """
         self.answers, self.sent, self.waits = list(answers), [], []
 
     def __call__(self, url, data):
+        """Stand in for base.post.
+
+        Args:
+            url: the address
+            data: the bytes
+
+        Returns:
+            The next answer.
+
+        Raises:
+            Exception: if the next answer is one
+        """
         self.sent.append((url, data))
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
@@ -204,14 +301,25 @@ class Wire:
         return answer
 
     def send(self, adapter, payload=None):
+        """Send a payload over this fake network.
+
+        Args:
+            adapter: the adapter
+            payload: the payload, or None for a tiny one
+
+        Returns:
+            The number of attempts.
+        """
         return adapter.send(WEBHOOK, payload or {"a": 1}, transport=self, sleep=self.waits.append)
 
 
 def test_success_code(kind, adapter):
+    """Each platform's own success code is accepted at once."""
     assert Wire(SUCCESS[kind]).send(adapter) == 1
 
 
 def test_rate_limit_then_success(kind, adapter):
+    """After a rate limit, it waits as long as asked and sends the same bytes."""
     wire = Wire(LIMITED[kind], SUCCESS[kind])
     assert wire.send(adapter) == 2
     assert wire.waits[0] >= (1 if kind == "teams" else 7)
@@ -219,12 +327,14 @@ def test_rate_limit_then_success(kind, adapter):
 
 
 def test_temporary_failures_back_off(kind, adapter):
+    """Server errors and timeouts are retried with growing waits."""
     wire = Wire(Response(503, {}, ""), TimeoutError(), Response(500, {}, ""), SUCCESS[kind])
     assert wire.send(adapter) == 4
     assert wire.waits == sorted(wire.waits)
 
 
 def test_gives_up_without_leaking_the_webhook(adapter):
+    """After the last try, the error does not contain the webhook URL."""
     wire = Wire(*[OSError(f"cannot reach {WEBHOOK}")] * 4)
     with pytest.raises(SendFailed) as caught:
         wire.send(adapter)
@@ -234,6 +344,7 @@ def test_gives_up_without_leaking_the_webhook(adapter):
 
 @pytest.mark.parametrize("status", [302, 400, 401, 403, 404, 410, 413])
 def test_permanent_failures_are_not_retried(adapter, status):
+    """Redirects and client errors fail at once."""
     wire = Wire(Response(status, {}, "invalid_payload"))
     with pytest.raises(SendFailed, match=str(status)):
         wire.send(adapter)
@@ -241,6 +352,7 @@ def test_permanent_failures_are_not_retried(adapter, status):
 
 
 def test_long_waits_are_capped(adapter, kind):
+    """A request to wait a day is cut to the longest wait."""
     wire = Wire(Response(429, {"retry-after": "86400"}, ""), SUCCESS[kind])
     wire.send(adapter)
     assert wire.waits == [base.LONGEST_WAIT]
@@ -248,6 +360,7 @@ def test_long_waits_are_capped(adapter, kind):
 
 @pytest.mark.parametrize("webhook", ["", "http://plain.example/x"])
 def test_webhook_must_be_https(adapter, webhook):
+    """A missing or plain http webhook is refused."""
     with pytest.raises(SendFailed, match="https"):
         adapter.send(webhook, {}, transport=Wire())
 
@@ -257,9 +370,31 @@ def test_webhook_must_be_https(adapter, webhook):
 
 @pytest.fixture
 def notify(tmp_path, jenkins_env, monkeypatch):
+    """Run the notifier's command line over a fake network.
+
+    Args:
+        tmp_path: folder for result.json
+        jenkins_env: the base environment
+        monkeypatch: undoes the changes after the test
+
+    Returns:
+        The function call(result, *extra).
+    """
     sent = []
 
     def fake_post(url, data):
+        """Record the request and answer as the platform would.
+
+        Args:
+            url: the address
+            data: the bytes
+
+        Returns:
+            The platform's success answer.
+
+        Raises:
+            OSError: for the target named broken
+        """
         sent.append((url, json.loads(data)))
         kind = url.split("//")[1].split(".")[0]
         if kind == "broken":
@@ -271,6 +406,15 @@ def notify(tmp_path, jenkins_env, monkeypatch):
         monkeypatch.setenv(f"TRIAGE_WEBHOOK_{kind.upper()}_CI", f"https://{kind}.example/hook-secret")
 
     def call(result, *extra):
+        """Write result.json and run the notifier.
+
+        Args:
+            result: its contents, raw text, or None for no file
+            extra: more command line arguments
+
+        Returns:
+            (exit code, requests sent so far).
+        """
         path = tmp_path / "result.json"
         if result is not None:
             path.write_text(result if isinstance(result, str) else json.dumps(result))
@@ -281,15 +425,25 @@ def notify(tmp_path, jenkins_env, monkeypatch):
 
 
 def ok(report):
+    """Wrap a report as a successful result.
+
+    Args:
+        report: a valid report
+
+    Returns:
+        The contents of result.json.
+    """
     return {"status": "ok", "context": CTX.as_dict(), "report": report}
 
 
 def test_sends_to_every_target(notify, report):
+    """Every configured target gets the message."""
     code, sent = notify(ok(report))
     assert code == 0 and len(sent) == len(KINDS)
 
 
 def test_one_broken_target_does_not_stop_the_others(notify, report, monkeypatch, capsys):
+    """The other targets still get it, and the log has no webhook in it."""
     monkeypatch.setenv("TRIAGE_WEBHOOK_TEAMS_CI", "https://broken.example/hook-secret")
     code, sent = notify(ok(report))
     assert code == 1
@@ -312,6 +466,7 @@ def test_one_broken_target_does_not_stop_the_others(notify, report, monkeypatch,
     ids=["missing", "empty", "broken", "list", "no-report", "bad-report", "failed"],
 )
 def test_bad_results_send_triage_failed(notify, result):
+    """A missing, broken or failed result still tells the channel, with the build link."""
     code, sent = notify(result)
     assert code == 0 and len(sent) == len(KINDS)
     for _, payload in sent:
@@ -319,6 +474,7 @@ def test_bad_results_send_triage_failed(notify, result):
 
 
 def test_result_from_another_build_is_refused(notify, report):
+    """A leftover result is never sent for the wrong build."""
     other = ok(report)
     other["context"]["build_url"] = "https://jenkins.example/job/other/1/"
     _, sent = notify(other)
@@ -326,10 +482,12 @@ def test_result_from_another_build_is_refused(notify, report):
 
 
 def test_skipped_sends_nothing(notify):
+    """A skipped triage stays silent."""
     assert notify({"status": "skipped"}) == (0, [])
 
 
 def test_secrets_are_removed_before_sending(notify, report):
+    """Secrets in the agent's answer never reach a channel."""
     report["root_cause"] = "Login failed with password=hunter22 and jenkins-token-value"
     _, sent = notify(ok(report))
     for _, payload in sent:
@@ -337,6 +495,7 @@ def test_secrets_are_removed_before_sending(notify, report):
 
 
 def test_dry_run_writes_exactly_what_would_be_sent(notify, report, tmp_path):
+    """Dry run files match the real payloads, and nothing is sent."""
     _, sent = notify(ok(report))
     real = {url.split("//")[1].split(".")[0]: payload for url, payload in sent}
     sent.clear()
@@ -347,17 +506,20 @@ def test_dry_run_writes_exactly_what_would_be_sent(notify, report, tmp_path):
 
 
 def test_list_targets(notify, capsys):
+    """The list that the Jenkinsfile reads has the right format."""
     notify(None, "--list-targets")
     lines = capsys.readouterr().out.split("\n")
     assert "slack-ci triage-slack-webhook TRIAGE_WEBHOOK_SLACK_CI" in lines
 
 
 def test_single_target(notify, report):
+    """--target sends to that target only."""
     code, sent = notify(ok(report), "--target", "slack-ci")
     assert code == 0 and [url.split("//")[1].split(".")[0] for url, _ in sent] == ["slack"]
 
 
 def test_routing():
+    """The first matching route wins, and other jobs use the default."""
     config = {
         "notify": {
             "targets": {"a": {"type": "slack"}, "b": {"type": "teams"}},
@@ -371,6 +533,7 @@ def test_routing():
 
 
 def test_shipped_config_is_consistent():
+    """config/triage.json names only targets and adapters that exist."""
     notify = load_config()["notify"]
     used = set(notify["default"]).union(*(r["targets"] for r in notify["routes"]))
     assert used <= set(notify["targets"])
@@ -379,6 +542,7 @@ def test_shipped_config_is_consistent():
 
 
 def test_a_new_platform_needs_only_its_own_file():
+    """Adapters are found by file name, and odd names are refused."""
     with pytest.raises(SendFailed, match="no adapter"):
         cli.load_adapter("pager")
     with pytest.raises(SendFailed, match="invalid"):

@@ -22,7 +22,15 @@ from .base import BaseAdapter, SendFailed
 
 
 def targets_for(job: str, config: dict) -> dict[str, dict]:
-    """The targets for this job: the first matching route, or the default."""
+    """Pick the targets for a job: the first matching route, or the default.
+
+    Args:
+        job: full job name
+        config: the settings from load_config
+
+    Returns:
+        Target settings by target name.
+    """
     notify = config["notify"]
     names = next(
         (r["targets"] for r in notify.get("routes", []) if fnmatchcase(job, r["jobs"])),
@@ -32,6 +40,17 @@ def targets_for(job: str, config: dict) -> dict[str, dict]:
 
 
 def load_adapter(kind: str) -> BaseAdapter:
+    """Find an adapter by its file name, so a new platform needs no list to update.
+
+    Args:
+        kind: the target's type, such as slack
+
+    Returns:
+        The adapter.
+
+    Raises:
+        SendFailed: if there is no such adapter
+    """
     if not re.fullmatch(r"[a-z][a-z0-9_]*", kind):
         raise SendFailed("invalid target type")
     try:
@@ -41,11 +60,28 @@ def load_adapter(kind: str) -> BaseAdapter:
 
 
 def webhook_variable(target: str) -> str:
+    """Name the environment variable that holds a target's webhook.
+
+    Args:
+        target: target name, such as slack-ci
+
+    Returns:
+        The variable name, such as TRIAGE_WEBHOOK_SLACK_CI.
+    """
     return "TRIAGE_WEBHOOK_" + re.sub(r"\W", "_", target).upper()
 
 
 def read_result(path: Path, ctx: Context, config: dict) -> tuple[dict | None, str]:
-    """(report, "") if usable, (None, reason) if not, (None, "") if skipped."""
+    """Read result.json without trusting it.
+
+    Args:
+        path: the file from the runner
+        ctx: the failed build
+        config: the settings from load_config
+
+    Returns:
+        (report, "") if usable, (None, reason) if not, and (None, "") if triage was skipped.
+    """
     try:
         result = json.loads(path.read_text("utf-8"))
         status = result["status"]
@@ -63,6 +99,16 @@ def read_result(path: Path, ctx: Context, config: dict) -> tuple[dict | None, st
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line entry point: check, redact, route and send.
+
+    One broken target never stops the others.
+
+    Args:
+        argv: arguments, or None to use the real command line
+
+    Returns:
+        Exit code 0 if every target accepted the message, otherwise 1.
+    """
     parser = argparse.ArgumentParser(prog="triage.notify", description=__doc__)
     parser.add_argument("--job", required=True)
     parser.add_argument("--build", required=True)

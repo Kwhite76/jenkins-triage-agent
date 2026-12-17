@@ -13,10 +13,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from triage.redact import redact_all  # noqa: E402
 
+# Longest argument to keep in the log.
 MAX_TEXT = 500
 
 
 def shorten(value):
+    """Cut long strings, including those inside lists and dicts.
+
+    Args:
+        value: any JSON value
+
+    Returns:
+        The same value with each string cut to MAX_TEXT characters.
+    """
     if isinstance(value, str) and len(value) > MAX_TEXT:
         return f"{value[:MAX_TEXT]}... ({len(value)} characters)"
     if isinstance(value, list):
@@ -27,6 +36,12 @@ def shorten(value):
 
 
 def record(event: str, call: dict) -> None:
+    """Append one line to the audit log named by TRIAGE_AUDIT_LOG.
+
+    Args:
+        event: used, failed or denied
+        call: the hook event from Claude Code
+    """
     entry = {
         "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "event": event,

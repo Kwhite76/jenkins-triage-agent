@@ -21,6 +21,7 @@ from .dedupe import fingerprint, store
 from .redact import redact
 from .report import InvalidReport, load_schema, validate_report
 
+# The folder with the settings.
 CONFIG = ROOT / "config"
 
 # Everything else in the Jenkins environment stays out of the Claude process.
@@ -31,6 +32,7 @@ PASS_THROUGH = (
     "ANTHROPIC_BASE_URL", "DOCKER_HOST",
     "GITHUB_PERSONAL_ACCESS_TOKEN", "GITHUB_HOST", "GITHUB_MCP_IMAGE",
 )  # fmt: skip
+# The two ways to log in to Claude. Exactly one must be set.
 AUTH_VARS = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
 
 
@@ -39,11 +41,27 @@ class TriageFailed(Exception):
 
 
 def allowed_tools() -> list[str]:
+    """Combine the tools of every agent into one list for --allowedTools.
+
+    Returns:
+        Sorted tool names, without duplicates.
+    """
     by_agent = json.loads((CONFIG / "allowed_tools.json").read_text("utf-8"))
     return sorted({tool for tools in by_agent.values() for tool in tools})
 
 
 def build_command(claude: str, ctx: Context, config: dict, mcp_config: Path) -> list[str]:
+    """Build the Claude Code command line, with every safety flag.
+
+    Args:
+        claude: path or name of the Claude Code program
+        ctx: the failed build
+        config: the settings from load_config
+        mcp_config: file that lists the MCP servers
+
+    Returns:
+        The program and its arguments.
+    """
     limits = config["claude"]
     fields = {"job": ctx.job, "build": ctx.build, "build_url": ctx.build_url}
     fields |= {"repo": ctx.repo, "commit": ctx.commit}
@@ -67,6 +85,18 @@ def build_command(claude: str, ctx: Context, config: dict, mcp_config: Path) -> 
 
 
 def build_env(home: str, audit_log: Path) -> dict[str, str]:
+    """Build the only environment variables that Claude Code gets.
+
+    Args:
+        home: empty folder to use as the home folder
+        audit_log: file the hooks write to
+
+    Returns:
+        The variables, including the login and the Jenkins access header.
+
+    Raises:
+        TriageFailed: if a login is missing, or two Claude logins are set
+    """
     env = {k: os.environ[k] for k in PASS_THROUGH if os.environ.get(k)}
 
     auth = [k for k in AUTH_VARS if os.environ.get(k)]
@@ -97,6 +127,15 @@ def build_env(home: str, audit_log: Path) -> dict[str, str]:
 
 
 def check_version(claude: str, wanted: str) -> None:
+    """Make sure the installed Claude Code is the version that was tested.
+
+    Args:
+        claude: path or name of the Claude Code program
+        wanted: the version from the settings
+
+    Raises:
+        TriageFailed: if it is missing or a different version
+    """
     try:
         done = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.TimeoutExpired):
@@ -107,7 +146,17 @@ def check_version(claude: str, wanted: str) -> None:
 
 
 def check_mcp_config(mcp_config: Path, env: dict) -> None:
-    """Claude Code keeps an unset ${VAR} as literal text, so catch it first."""
+    """Make sure every variable in the MCP config is set and the image is pinned.
+
+    Claude Code keeps an unset ${VAR} as literal text, so this catches it first.
+
+    Args:
+        mcp_config: file that lists the MCP servers
+        env: the variables from build_env
+
+    Raises:
+        TriageFailed: if a variable is missing or the image has no digest
+    """
     wanted = set(re.findall(r"\$\{(\w+)", mcp_config.read_text("utf-8")))
     missing = sorted(name for name in wanted if not env.get(name))
     if missing:
@@ -117,6 +166,21 @@ def check_mcp_config(mcp_config: Path, env: dict) -> None:
 
 
 def run_claude(command: list[str], env: dict, timeout: int) -> dict:
+    """Run Claude Code from this repo and read its JSON answer.
+
+    On a timeout the whole process group is killed, so MCP servers stop too.
+
+    Args:
+        command: the command from build_command
+        env: the variables from build_env
+        timeout: seconds to wait
+
+    Returns:
+        The JSON object that Claude Code printed.
+
+    Raises:
+        TriageFailed: on a timeout, or if the output is not a JSON object
+    """
     process = subprocess.Popen(
         command,
         cwd=ROOT,
@@ -150,8 +214,14 @@ def run_claude(command: list[str], env: dict, timeout: int) -> dict:
 def check_audit_log(audit_log: Path) -> None:
     """Prove that the hooks ran and Jenkins was reachable.
 
-    Claude Code can skip a broken MCP entry and carry on. A report written
-    without reading the build is a guess, so it is rejected here.
+    Claude Code can skip a broken MCP entry and carry on. A report written without reading the build is a
+    guess, so it is rejected here.
+
+    Args:
+        audit_log: the file the hooks wrote
+
+    Raises:
+        TriageFailed: if the file is missing or shows no successful Jenkins call
     """
     if not audit_log.exists():
         raise TriageFailed("no audit log was written, so the safety hooks may not have run")
@@ -163,6 +233,21 @@ def check_audit_log(audit_log: Path) -> None:
 
 
 def triage(ctx: Context, config: dict, audit_log: Path, claude: str, mcp_config: Path) -> dict:
+    """Run the agent once and check its answer.
+
+    Args:
+        ctx: the failed build
+        config: the settings from load_config
+        audit_log: file the hooks write to
+        claude: path or name of the Claude Code program
+        mcp_config: file that lists the MCP servers
+
+    Returns:
+        A dict with status ok and the report, or status failed and the reason.
+
+    Raises:
+        TriageFailed: from the checks before the agent starts, or if it gives no JSON
+    """
     limits = config["claude"]
     check_version(claude, limits["version"])
     with tempfile.TemporaryDirectory(prefix="triage-") as home:
@@ -182,7 +267,18 @@ def triage(ctx: Context, config: dict, audit_log: Path, claude: str, mcp_config:
 
 
 def triage_once(ctx: Context, config: dict, *args) -> dict:
-    """Triage, unless this failure was already reported."""
+    """Triage, unless this failure was already reported.
+
+    A triage that fails is forgotten, so the next failure is tried again.
+
+    Args:
+        ctx: the failed build
+        config: the settings from load_config
+        args: passed on to triage
+
+    Returns:
+        The result from triage, or a dict with status skipped.
+    """
     seen = store(config)
     key = fingerprint(ctx) if seen else None
     if not key:
@@ -201,6 +297,14 @@ def triage_once(ctx: Context, config: dict, *args) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line entry point. Always writes result.json unless it crashes.
+
+    Args:
+        argv: arguments, or None to use the real command line
+
+    Returns:
+        Exit code 0. The outcome is in result.json, not in the exit code.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--job", required=True)
     parser.add_argument("--build", required=True)

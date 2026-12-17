@@ -9,6 +9,7 @@ import json
 import sys
 from pathlib import Path
 
+# The repo.
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / ".claude" / "hooks"))
 
@@ -16,7 +17,15 @@ from audit import record  # noqa: E402
 
 
 def objection(call: dict, allowed: dict) -> str | None:
-    """Why this call must not run, or None."""
+    """Decide whether a tool call breaks the allowlist.
+
+    Args:
+        call: the PreToolUse event that Claude Code sent
+        allowed: tool names for each agent, from config/allowed_tools.json
+
+    Returns:
+        Why the call must not run, or None if there is no objection.
+    """
     # agent_id is only present inside a subagent.
     inside = bool(call.get("agent_id"))
     agent = call.get("agent_type") if inside else "main"
@@ -33,6 +42,13 @@ def objection(call: dict, allowed: dict) -> str | None:
 
 
 def main() -> int:
+    """Read one PreToolUse event from stdin and deny it if it is not on the allowlist.
+
+    A denial is printed as JSON and written to the audit log. An allowed call prints nothing.
+
+    Returns:
+        Exit code 0. Any error is raised, and the caller turns it into exit code 2, which blocks.
+    """
     call = json.load(sys.stdin)
     allowed = json.loads((ROOT / "config" / "allowed_tools.json").read_text("utf-8"))
     reason = objection(call, allowed)

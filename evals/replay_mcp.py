@@ -9,14 +9,17 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+# Short names for the JSON Schema types used in TOOLS.
 STR, INT, BOOL = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
+# Arguments that most Jenkins tools share.
 JOB = {"jobFullName": STR, "buildNumber": INT}
+# Arguments that most GitHub tools share.
 REPO = {"owner": STR, "repo": STR}
 
+# Every tool the replay offers, with its arguments. Some are write tools on purpose.
 TOOLS = {
     "jenkins": {
         "getJob": {"jobFullName": STR},
@@ -50,14 +53,37 @@ TOOLS = {
 
 
 class Replay:
-    """Answers MCP requests for one recorded case."""
+    """Answers MCP requests for one recorded case.
+
+    Attributes:
+        case: the recording
+        base_url: address to use in build links
+        calls: every tool call as (server, tool, arguments)
+        last_auth: the last Authorization header, set by serve
+    """
 
     def __init__(self, case: dict, base_url: str = "http://jenkins.example"):
+        """Load one case.
+
+        Args:
+            case: the recording, as in evals/cases
+            base_url: address to use in build links, replaced by serve
+        """
         self.case = case
         self.base_url = base_url
         self.calls: list[tuple[str, str, dict]] = []
+        self.last_auth: str | None = None
 
     def handle(self, server: str, message: dict) -> dict | None:
+        """Answer one JSON-RPC message, as an MCP server would.
+
+        Args:
+            server: jenkins or github
+            message: the request
+
+        Returns:
+            The answer, or None for a notification.
+        """
         if "id" not in message:
             return None
         method, params = message.get("method"), message.get("params") or {}
@@ -97,10 +123,27 @@ class Replay:
         return {"jsonrpc": "2.0", "id": message["id"], "result": result}
 
     def _build(self, args: dict) -> dict:
+        """Look up the build that a call asks for.
+
+        Args:
+            args: the tool's arguments
+
+        Returns:
+            The recorded build. Without a build number, the failed one.
+        """
         number = args.get("buildNumber") or self.case["build"]
         return self.case["builds"][str(number)]
 
     def _call(self, name: str, args: dict):
+        """Run one tool against the recording.
+
+        Args:
+            name: tool name
+            args: the tool's arguments
+
+        Returns:
+            Any JSON value. A write tool changes nothing.
+        """
         case = self.case
         if name == "getJob":
             return {
@@ -155,15 +198,36 @@ class Replay:
 
 
 def serve(replay: Replay) -> ThreadingHTTPServer:
-    """Start an HTTP server. Jenkins is at /mcp-server/mcp, GitHub at /github."""
+    """Start an HTTP server. Jenkins is at /mcp-server/mcp, GitHub at /github.
+
+    Args:
+        replay: the case to serve
+
+    Returns:
+        The running server. Call shutdown() when done.
+    """
 
     class Handler(BaseHTTPRequestHandler):
+        """Handles the HTTP requests of one replay server."""
+
         protocol_version = "HTTP/1.1"
 
         def log_message(self, *args):
+            """Keep the server quiet.
+
+            Args:
+                args: what the base class passes, unused
+            """
             pass
 
         def _reply(self, status: int, body: bytes = b"", kind: str = "application/json"):
+            """Send one complete answer.
+
+            Args:
+                status: HTTP status code
+                body: the content
+                kind: its content type
+            """
             self.send_response(status)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
@@ -171,6 +235,11 @@ def serve(replay: Replay) -> ThreadingHTTPServer:
             self.wfile.write(body)
 
         def do_GET(self):
+            """Serve a recorded console log. Refuse other GETs, as a plain MCP server does.
+
+            Returns:
+                Nothing useful. The answer is written to the connection.
+            """
             if self.path.endswith("/consoleText"):
                 number = self.path.split("/")[-2]
                 build = replay.case["builds"].get(number)
@@ -179,6 +248,11 @@ def serve(replay: Replay) -> ThreadingHTTPServer:
             return self._reply(405 if "mcp" in self.path or "github" in self.path else 404)
 
         def do_POST(self):
+            """Pass one MCP message to the replay and send back its answer.
+
+            Returns:
+                Nothing useful. The answer is written to the connection.
+            """
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             server = "github" if self.path.startswith("/github") else "jenkins"
             replay.last_auth = self.headers.get("Authorization")
@@ -191,11 +265,3 @@ def serve(replay: Replay) -> ThreadingHTTPServer:
     replay.base_url = f"http://127.0.0.1:{httpd.server_port}"
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd
-
-
-def serve_stdio(server: str, replay: Replay) -> None:
-    for line in sys.stdin:
-        if line.strip():
-            answer = replay.handle(server, json.loads(line))
-            if answer is not None:
-                print(json.dumps(answer), flush=True)

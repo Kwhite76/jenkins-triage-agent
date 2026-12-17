@@ -21,7 +21,9 @@ from pathlib import Path
 
 from .context import Context
 
+# Stop reading a log after this much.
 MAX_LOG_BYTES = 50_000_000
+# What an error line looks like.
 ERROR = re.compile(
     r"\bERROR\b|\bFATAL\b|\bFAILED\b|\bFAILURE\b|\w(?:Exception|Error)\b|\bfatal:|\berror:|"
     r"No space left|Killed\b|command not found|exit code [1-9]"
@@ -29,7 +31,14 @@ ERROR = re.compile(
 
 
 def normalize(line: str) -> str:
-    """Remove what differs between two runs of the same failure."""
+    """Remove what differs between two runs of the same failure, such as times and hashes.
+
+    Args:
+        line: one log line
+
+    Returns:
+        The line with numbers, hashes and workspace paths replaced by #.
+    """
     line = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line)
     line = re.sub(r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,}\b", "#", line, flags=re.IGNORECASE)
     line = re.sub(r"workspace/\S*?(?=[/\s:]|$)", "workspace/#", line)
@@ -38,10 +47,26 @@ def normalize(line: str) -> str:
 
 
 def first_error(lines: Iterable[str]) -> str | None:
+    """Find the first line that looks like an error.
+
+    Args:
+        lines: log lines in order
+
+    Returns:
+        That line, normalized, or None if there is no clear error.
+    """
     return next((normalize(line) for line in lines if ERROR.search(line)), None)
 
 
 def read_log(ctx: Context) -> Iterable[str]:
+    """Stream the build's console log from Jenkins, up to MAX_LOG_BYTES.
+
+    Args:
+        ctx: the failed build
+
+    Yields:
+        One log line at a time.
+    """
     # Imported here because the notifier package also uses this one.
     from .notify.base import NoRedirect
 
@@ -56,7 +81,14 @@ def read_log(ctx: Context) -> Iterable[str]:
 
 
 def fingerprint(ctx: Context) -> str | None:
-    """None if the log can't be read or shows no clear error."""
+    """Make a short ID for this job and its first error.
+
+    Args:
+        ctx: the failed build
+
+    Returns:
+        The ID, or None if the log can't be read or shows no clear error.
+    """
     try:
         error = first_error(read_log(ctx))
     except (OSError, KeyError, ValueError) as exc:
@@ -66,14 +98,32 @@ def fingerprint(ctx: Context) -> str | None:
 
 
 class Seen:
-    """Which failures were reported, in one small file shared by runs on this node."""
+    """Which failures were reported, in one small file shared by runs on this node.
+
+    Attributes:
+        path: the JSON file
+        window: how long an entry counts, in seconds
+    """
 
     def __init__(self, folder: Path, window_hours: float):
+        """Set up the store. Nothing is written yet.
+
+        Args:
+            folder: folder for the file, created when first used
+            window_hours: how long a failure counts as a repeat
+        """
         self.path = Path(folder) / "seen.json"
         self.window = window_hours * 3600
 
     @contextmanager
     def _open(self):
+        """Lock the file, load it without expired entries, and save it on the way out.
+
+        A damaged file is treated as empty.
+
+        Yields:
+            The entries, which the caller may change.
+        """
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.path.with_suffix(".lock"), "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -89,7 +139,15 @@ class Seen:
             temporary.replace(self.path)
 
     def claim(self, key: str, build_url: str) -> str | None:
-        """Record this failure. If it was already there, return that build's link."""
+        """Record this failure, unless it is already there.
+
+        Args:
+            key: the ID from fingerprint
+            build_url: link to this build
+
+        Returns:
+            None if it is new, or the link of the build that was reported first.
+        """
         with self._open() as entries:
             if key in entries:
                 return entries[key]["build_url"]
@@ -97,12 +155,24 @@ class Seen:
             return None
 
     def release(self, key: str) -> None:
-        """Forget a failure that was never reported, so the next one is triaged."""
+        """Forget a failure that was never reported, so the next one is triaged.
+
+        Args:
+            key: the ID from fingerprint
+        """
         with self._open() as entries:
             entries.pop(key, None)
 
 
 def store(config: dict) -> Seen | None:
+    """Open the store in the folder named by TRIAGE_STATE_DIR.
+
+    Args:
+        config: the settings from load_config
+
+    Returns:
+        The store, or None if the variable is not set, which turns dedupe off.
+    """
     folder = os.environ.get("TRIAGE_STATE_DIR")
     return Seen(Path(folder), config["dedupe"]["window_hours"]) if folder else None
 

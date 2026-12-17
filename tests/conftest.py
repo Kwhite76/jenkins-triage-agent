@@ -1,8 +1,11 @@
+"""Shared fixtures: a valid report and a Jenkins-like environment."""
+
 import copy
 import os
 
 import pytest
 
+# Cleared first, so a developer's own settings can't change a test.
 SECRET_VARS = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_BASE_URL",
@@ -11,6 +14,7 @@ SECRET_VARS = (
     "TRIAGE_ENABLED",
 )
 
+# A valid report that tests copy and change.
 REPORT = {
     "category": "code",
     "summary": "A null check was removed in PriceService.",
@@ -38,11 +42,24 @@ REPORT = {
 
 @pytest.fixture
 def report():
+    """Give each test its own copy of a valid report.
+
+    Returns:
+        A dict that passes every check.
+    """
     return copy.deepcopy(REPORT)
 
 
 @pytest.fixture
 def jenkins_env(monkeypatch):
+    """Set the variables that Jenkins would set, with made-up values.
+
+    Args:
+        monkeypatch: undoes the changes after the test
+
+    Returns:
+        os.environ.
+    """
     for name in SECRET_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("JENKINS_URL", "https://jenkins.example/")

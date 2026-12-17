@@ -1,12 +1,23 @@
 /**
- * Start a triage of this failed build. Call it from post { failure }:
+ * Layer: Jenkins. Shared library step that failing jobs call.
+ *
+ * Jenkins turns this file's name into a step, so a job can write:
  *
  *   post { failure { triageFailure() } }
+ */
+
+/**
+ * Start a triage of this failed build.
  *
  * It never waits for the triage, and no error in here can change this build's
- * result. Optional arguments: triageJob, repo ("owner/name") and commit.
+ * result. It does nothing if TRIAGE_ENABLED is off, or if this is the triage
+ * job itself.
+ *
+ * @param args optional settings: triageJob (path of the triage job),
+ *             repo ("owner/name") and commit. By default they come from
+ *             TRIAGE_JOB_PATH, GIT_URL and GIT_COMMIT.
  */
-def call(Map args = [:]) {
+void call(Map args = [:]) {
     try {
         String enabled = (env.TRIAGE_ENABLED ?: 'true').toString().trim().toLowerCase()
         if (enabled in ['false', '0', 'no', 'off']) {
@@ -40,7 +51,12 @@ def call(Map args = [:]) {
     }
 }
 
-/** "owner/name" from an HTTPS or SSH address. Any login in the address is dropped. */
+/**
+ * Read the repo name from a Git address. Any login in the address is dropped.
+ *
+ * @param url an HTTPS or SSH address, or null
+ * @return "owner/name", or an empty string if the address is missing or too short
+ */
 private String repoFromUrl(url) {
     if (!url) {
         return ''

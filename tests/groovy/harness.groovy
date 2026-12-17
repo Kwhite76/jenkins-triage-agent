@@ -1,10 +1,18 @@
-// Runs vars/triageFailure.groovy with stand-ins for the Jenkins steps.
-// Usage: harness.groovy <script> <json: env, args, fail>. Prints what happened.
+/**
+ * Runs vars/triageFailure.groovy with stand-ins for the Jenkins steps.
+ *
+ * Usage: harness.groovy <script> <json>. The JSON has env (the build's
+ * variables), args (arguments for the step) and fail (make the build step
+ * throw). It prints JSON with builds, echoes and threw.
+ */
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 
+/** What the test asked for. */
 def input = new JsonSlurper().parseText(args[1])
+/** What the script did. */
 def seen = [builds: [], echoes: [], threw: null]
+/** The stand-in steps: env, echo, string and build. */
 def steps = new Binding([
     env   : input.env,
     echo  : { seen.echoes << it.toString() },
@@ -14,6 +22,7 @@ def steps = new Binding([
         seen.builds << [job: m.job, wait: m.wait, propagate: m.propagate, parameters: m.parameters.sum()]
     },
 ])
+/** The shared library step, ready to call. */
 def script = new GroovyShell(steps).parse(new File(args[0]))
 try {
     script.call(input.args ?: [:])

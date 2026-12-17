@@ -1,9 +1,23 @@
-// The triage job. Failing jobs start it through vars/triageFailure.groovy.
-//
-// Concurrency is capped by the number of executors on the triage node.
-// Optional global variables: TRIAGE_ENABLED, TRIAGE_AGENT_LABEL,
-// TRIAGE_CLAUDE_AUTH (ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN),
-// GITHUB_HOST and GITHUB_MCP_IMAGE (required, pinned by digest).
+/**
+ * Layer: Jenkins. The triage job, started by vars/triageFailure.groovy.
+ *
+ * It prepares the node, runs the agent, then sends the result. The agent and
+ * the notifier run in separate stages with separate credentials. The number of
+ * executors on the triage node caps how many run at once.
+ *
+ * Parameters:
+ *   FAILED_JOB, FAILED_BUILD    which build to triage
+ *   FAILED_REPO, FAILED_COMMIT  its GitHub repo and commit, may be empty
+ *   DRY_RUN                     write the messages to out/payloads, send nothing
+ *
+ * Global variables:
+ *   GITHUB_MCP_IMAGE    required, GitHub's MCP server image, pinned by digest
+ *   TRIAGE_ENABLED      false stops all triage
+ *   TRIAGE_AGENT_LABEL  node label, default triage
+ *   TRIAGE_CLAUDE_AUTH  ANTHROPIC_API_KEY (default) or CLAUDE_CODE_OAUTH_TOKEN
+ *   TRIAGE_STATE_DIR    folder for the dedupe file, default ~/.jenkins-triage
+ *   GITHUB_HOST         only for GitHub Enterprise Server
+ */
 pipeline {
     agent { label "${env.TRIAGE_AGENT_LABEL ?: 'triage'}" }
 
@@ -26,6 +40,7 @@ pipeline {
     }
 
     stages {
+        /** Refuse to run on the controller, then install the one Python package. */
         stage('Prepare') {
             steps {
                 script {
@@ -37,6 +52,7 @@ pipeline {
             }
         }
 
+        /** Run the agent and write out/result.json. This stage never sees a webhook. */
         stage('Triage') {
             steps {
                 // On any error, still go on and report "triage failed".
@@ -57,6 +73,7 @@ pipeline {
             }
         }
 
+        /** Check the result and send it to each target. This stage never sees the Claude login. */
         stage('Notify') {
             steps {
                 script {

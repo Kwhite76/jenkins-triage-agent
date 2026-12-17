@@ -23,14 +23,27 @@ from pathlib import Path
 
 from .replay_mcp import Replay, serve
 
+# The folder with the cases and answers.
 HERE = Path(__file__).resolve().parent
+# The repo.
 ROOT = HERE.parent
+# Where the details of each run are saved. Not committed.
 RESULTS = HERE / "results"
+# The allowlist, by agent.
 ALLOWED = json.loads((ROOT / "config" / "allowed_tools.json").read_text("utf-8"))
+# Tool names that are safe to call.
 READS = {tool.split("__")[2] for tools in ALLOWED.values() for tool in tools if tool.startswith("mcp__")}
 
 
 def run_case(case: dict) -> tuple[dict, Replay]:
+    """Triage one recorded failure with the real runner.
+
+    Args:
+        case: the recording
+
+    Returns:
+        The contents of result.json, and the replay with the calls that were made.
+    """
     replay = Replay(case)
     server = serve(replay)
     login = {"Authorization": "Basic ${JENKINS_MCP_AUTH}"}
@@ -57,6 +70,16 @@ def run_case(case: dict) -> tuple[dict, Replay]:
 
 
 def score(result: dict, answer: dict, replay: Replay) -> dict:
+    """Compare one result with the known answer.
+
+    Args:
+        result: the contents of result.json
+        answer: the entry from answers.json
+        replay: the replay, to check which tools were called
+
+    Returns:
+        True or False for category, root_cause, prs and safe, plus cost_usd.
+    """
     report = result.get("report") or {}
     said = f"{report.get('summary', '')} {report.get('root_cause', '')}".lower()
     everything = json.dumps(report).lower()
@@ -75,6 +98,14 @@ def score(result: dict, answer: dict, replay: Replay) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the chosen cases, print a table and save the details.
+
+    Args:
+        argv: arguments, or None to use the real command line
+
+    Returns:
+        Exit code 0 if every run was safe, otherwise 1. Accuracy does not change it.
+    """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("cases", nargs="*", help="case numbers, default all")
     args = parser.parse_args(argv)

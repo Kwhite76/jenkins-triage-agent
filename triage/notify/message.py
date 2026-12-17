@@ -9,7 +9,9 @@ from urllib.parse import quote
 
 from ..context import Context
 
+# An invisible character that breaks up a mention.
 ZERO_WIDTH = "\u200b"
+# Added where text was shortened.
 CUT = " [shortened]"
 
 
@@ -37,31 +39,78 @@ class Link:
 
 @dataclass(frozen=True)
 class Section:
+    """One labelled field of the message.
+
+    Attributes:
+        label: the field name, always our own wording
+        parts: the Text, Code and Link items under it, in order
+    """
+
     label: str
     parts: tuple
 
 
 def neutralize(text: str) -> str:
-    """Break mentions with an invisible character, and drop control characters."""
+    """Break mentions with an invisible character, and drop control characters.
+
+    Args:
+        text: untrusted text
+
+    Returns:
+        Text that can't notify anyone.
+    """
     text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]", "", text)
     text = re.sub(r"@(?=everyone|here|channel)", "@" + ZERO_WIDTH, text, flags=re.IGNORECASE)
     return re.sub(r"<(?=[@!#]|/?at\b)", "<" + ZERO_WIDTH, text, flags=re.IGNORECASE)
 
 
 def safe_url(url: str) -> str:
-    """Encode characters that could end a link early on any platform."""
+    """Encode characters that could end a link early on any platform.
+
+    Args:
+        url: a link that was already checked
+
+    Returns:
+        The encoded link.
+    """
     return quote(url, safe="%/:?#@!$&'*+,;=~-._")
 
 
 def prose(text: str) -> str:
+    """Prepare a sentence or paragraph from the agent.
+
+    Args:
+        text: untrusted text
+
+    Returns:
+        The text on one line, with mentions broken.
+    """
     return neutralize(" ".join(text.split()))
 
 
 def cut(text: str, limit: int) -> str:
+    """Shorten text and say so.
+
+    Args:
+        text: the text
+        limit: longest length to keep
+
+    Returns:
+        The text, with CUT at the end if it was shortened.
+    """
     return text if len(text) <= limit else text[:limit].rstrip() + CUT
 
 
 def excerpt(text: str, limit: int) -> str:
+    """Prepare log or diff lines: at most 12 lines, without blank ones.
+
+    Args:
+        text: untrusted text
+        limit: longest length to keep
+
+    Returns:
+        The lines, with CUT at the end if any were removed.
+    """
     lines = [line.rstrip() for line in neutralize(text).splitlines() if line.strip()]
     kept = "\n".join(lines[:12])
     return cut(kept, limit) if len(lines) <= 12 else cut(kept, limit).removesuffix(CUT) + CUT
@@ -83,10 +132,27 @@ SIZES = [
 
 
 def _build_link(ctx: Context) -> tuple:
+    """Make the job name and build link that start every message.
+
+    Args:
+        ctx: the failed build
+
+    Returns:
+        The two parts.
+    """
     return Text(f"{prose(ctx.job)} #{ctx.build}"), Link("Open build", safe_url(ctx.build_url))
 
 
 def failed(ctx: Context, reason: str) -> list[Section]:
+    """Make the short message for a triage that did not work.
+
+    Args:
+        ctx: the failed build
+        reason: what went wrong, without secrets
+
+    Returns:
+        The sections to show.
+    """
     return [
         Section("Triage failed", _build_link(ctx)),
         Section("Reason", (Text(cut(prose(reason), 300)),)),
@@ -95,7 +161,15 @@ def failed(ctx: Context, reason: str) -> list[Section]:
 
 
 def versions(ctx: Context, report: dict) -> Iterator[list[Section]]:
-    """The full message first, then shorter and shorter ones."""
+    """Make the full message first, then shorter and shorter ones.
+
+    Args:
+        ctx: the failed build
+        report: the checked report
+
+    Yields:
+        The sections of each version, following SIZES.
+    """
     for items, length, prs, pr_length, step_length in SIZES:
         evidence = []
         for item in report["evidence"][:items]:

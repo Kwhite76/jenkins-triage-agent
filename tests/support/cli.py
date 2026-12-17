@@ -13,9 +13,12 @@ from evals.replay_mcp import Replay, serve
 
 from .mock_api import MockApi, system_text
 
+# The repo.
 ROOT = Path(__file__).resolve().parents[2]
+# The subagents.
 AGENTS = ("log-analyst", "change-investigator", "history-checker", "verifier")
 
+# A tiny recorded failure.
 CASE = {
     "job": "shop/api",
     "build": 42,
@@ -31,19 +34,43 @@ CASE = {
 
 
 def who(request: dict) -> str:
-    """Which agent is asking: a subagent name, or main."""
+    """Tell which agent is asking.
+
+    Args:
+        request: the API request from Claude Code
+
+    Returns:
+        A subagent name, or main.
+    """
     system = system_text(request)
     return next((name for name in AGENTS if f"You are the {name}." in system), "main")
 
 
 def copy_repo(target: Path) -> Path:
-    """A throwaway copy, so a test can break a file on purpose."""
+    """Make a throwaway copy of this repo, so a test can break a file on purpose.
+
+    Args:
+        target: folder to copy into
+
+    Returns:
+        The path of the copy.
+    """
     skip = shutil.ignore_patterns(".git", "out", "__pycache__", ".pytest_cache")
     return Path(shutil.copytree(ROOT, target / "repo", ignore=skip))
 
 
 def run_triage(brain, tmp_path: Path, repo: Path = ROOT, case: dict = CASE):
-    """Returns (result, audit entries, replay, api)."""
+    """Run triage/run.py with the real Claude Code CLI and a scripted model.
+
+    Args:
+        brain: decides what the model says, see MockApi
+        tmp_path: folder for the output
+        repo: repo to run from, such as one from copy_repo
+        case: the recorded failure to serve
+
+    Returns:
+        (result, audit entries, replay, api).
+    """
     replay = Replay(case)
     server, api = serve(replay), MockApi(brain)
     servers = {

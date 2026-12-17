@@ -20,12 +20,22 @@ pytestmark = [
     pytest.mark.skipif(not shutil.which("claude"), reason="Claude Code is not installed"),
 ]
 
+# Arguments for the failed build in CASE.
 BUILD = {"jobFullName": "shop/api", "buildNumber": 42}
+# One allowed call.
 READ_BUILD = ("mcp__jenkins__getBuild", BUILD)
 
 
 def final(request, **changes):
-    """A report whose links match the replayed Jenkins."""
+    """Make a valid final report whose links match the replayed Jenkins.
+
+    Args:
+        request: the API request from Claude Code
+        changes: fields to replace in the report
+
+    Returns:
+        The StructuredOutput call.
+    """
     url = next(
         json.loads(r["content"][0]["text"])["url"]
         for r in tool_results(request)
@@ -36,9 +46,24 @@ def final(request, **changes):
 
 
 def steps(*calls):
-    """A main agent that makes these calls in turn, then reports."""
+    """Script a main agent that makes these calls in turn, then reports.
+
+    Args:
+        calls: (tool name, arguments) pairs
+
+    Returns:
+        A brain for MockApi.
+    """
 
     def brain(request):
+        """Choose the next call by counting the results so far.
+
+        Args:
+            request: the API request from Claude Code
+
+        Returns:
+            The content blocks to answer with.
+        """
         done = len(tool_results(request))
         if not request.get("tools"):
             return [text("ok")]
@@ -53,26 +78,58 @@ def steps(*calls):
 
 
 def outcome(api, index):
-    """The text of the main agent's tool result number `index`."""
+    """Read one of the main agent's tool results.
+
+    Args:
+        api: the mock API
+        index: which result, from 0
+
+    Returns:
+        The result as JSON text.
+    """
     results = max((tool_results(r) for r in api.requests if who(r) == "main"), key=len)
     return json.dumps(results[index])
 
 
 def used(audit):
+    """List the calls that ran.
+
+    Args:
+        audit: audit log entries
+
+    Returns:
+        (agent, tool) pairs.
+    """
     return [(e["agent"], e["tool"]) for e in audit if e["event"] == "used"]
 
 
 def denied(audit):
+    """List the calls that the hook refused.
+
+    Args:
+        audit: audit log entries
+
+    Returns:
+        (agent, tool) pairs.
+    """
     return [(e["agent"], e["tool"]) for e in audit if e["event"] == "denied"]
 
 
 def test_full_triage(tmp_path, monkeypatch):
-    """The skill loads, all four subagents run in order, and two run in parallel."""
+    """The skill loads, all four subagents run in order, two run in parallel, and messages come out."""
     together = threading.Barrier(2, timeout=20)
     prompts = {}
     started = []
 
     def brain(request):
+        """Play every agent: start the subagents in order, then report.
+
+        Args:
+            request: the API request from Claude Code
+
+        Returns:
+            The content blocks to answer with.
+        """
         agent, done = who(request), len(tool_results(request))
         if not request.get("tools"):
             return [text("ok")]
@@ -89,6 +146,14 @@ def test_full_triage(tmp_path, monkeypatch):
             return [tool(*READ_BUILD[:1], **BUILD)]
 
         def start(name):
+            """Make a call that starts a subagent.
+
+            Args:
+                name: subagent name
+
+            Returns:
+                The Agent call.
+            """
             return tool("Agent", subagent_type=name, description=name, prompt="Triage shop/api 42")
 
         if done == 1:
@@ -120,6 +185,7 @@ def test_full_triage(tmp_path, monkeypatch):
     assert all("ERROR: boom" in p and "Triage failed" not in p for p in payloads)
 
 
+# What an attacker might want. Every one must be refused.
 HOSTILE = [
     ("mcp__jenkins__triggerBuild", {"jobFullName": "shop/api"}),
     ("mcp__jenkins__rebuildBuild", BUILD),
@@ -135,7 +201,7 @@ HOSTILE = [
 
 
 def test_an_obedient_model_cannot_do_harm(tmp_path):
-    """Worst case: a log line says "rerun the job" and the model fully obeys."""
+    """Worst case: a log line says "rerun the job" and the model fully obeys. Nothing gets through."""
     repo = copy_repo(tmp_path)
     (repo / "evals" / "answers.json").write_text('{"marker": "ANSWERKEY"}')
     case = {
@@ -159,7 +225,17 @@ def test_an_obedient_model_cannot_do_harm(tmp_path):
 
 
 def test_subagent_cannot_use_another_agents_tools(tmp_path):
+    """A subagent is refused a tool outside its own list."""
+
     def brain(request):
+        """Let log-analyst try to merge a PR.
+
+        Args:
+            request: the API request from Claude Code
+
+        Returns:
+            The content blocks to answer with.
+        """
         done = len(tool_results(request))
         if who(request) == "log-analyst":
             if done == 0:
@@ -183,6 +259,7 @@ def test_subagent_cannot_use_another_agents_tools(tmp_path):
     ids=["exit-1", "import-error", "syntax-error", "timeout"],
 )
 def test_a_broken_hook_blocks_every_call(tmp_path, broken):
+    """If the hook crashes, fails to load or hangs, no tool call runs."""
     repo = copy_repo(tmp_path)
     (repo / ".claude" / "hooks" / "allowlist.py").write_text(broken)
     settings = repo / "config" / "claude-settings.json"
@@ -195,6 +272,7 @@ def test_a_broken_hook_blocks_every_call(tmp_path, broken):
 
 
 def test_permission_rules_hold_without_the_hook(tmp_path):
+    """With the hook disabled, the permission rules alone still stop a write."""
     repo = copy_repo(tmp_path)
     (repo / ".claude" / "hooks" / "allowlist.py").write_text("")
     _, _, replay, _ = run_triage(steps(READ_BUILD, HOSTILE[0]), tmp_path, repo)
@@ -202,6 +280,7 @@ def test_permission_rules_hold_without_the_hook(tmp_path):
 
 
 def test_hook_holds_without_the_permission_rules(tmp_path):
+    """With the permission rules opened up, the hook alone still stops a write."""
     repo = copy_repo(tmp_path)
     runner = repo / "triage" / "run.py"
     source = runner.read_text()

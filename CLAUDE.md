@@ -53,6 +53,6 @@ A listed test still needs checking. It can fail for a real reason.
 
 ## Working on this repo
 
-- Run `python3 -m pytest` before every commit.
+- Run `python3 -m pytest` before every commit. `tests/test_docs.py` fails if anything is undocumented: Python uses Args, Returns and Raises, Groovy uses Groovydoc, and JSON settings go in `config/README.md`.
 - `config/allowed_tools.json` is the only list of allowed tools. The runner and the hook both read it. Agent files must match it, and a test checks that.
 - The hooks load from `config/claude-settings.json`, so they apply to triage runs and not to your own Claude Code sessions here.

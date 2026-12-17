@@ -1,0 +1,223 @@
+"""Everything in this project must be documented. This fails when something is not.
+
+Python follows the Args / Returns / Raises style, Groovy uses Groovydoc, and
+JSON, which can't hold comments, is described in a README beside it.
+"""
+
+import ast
+import json
+import re
+
+import pytest
+
+from triage.run import ROOT
+
+# Folders that hold Python code.
+FOLDERS = ("triage", "evals", "tests", ".claude")
+# Every Python file.
+PYTHON = sorted(p for folder in FOLDERS for p in (ROOT / folder).rglob("*.py"))
+# Every Groovy file except the Jenkinsfile, which has no methods.
+GROOVY = [ROOT / "vars" / "triageFailure.groovy", ROOT / "tests" / "groovy" / "harness.groovy"]
+
+
+def name_of(path):
+    """Name a file in test output.
+
+    Args:
+        path: the file
+
+    Returns:
+        Its path inside the repo.
+    """
+    return str(path.relative_to(ROOT))
+
+
+def definitions(tree, prefix=""):
+    """Find every class and function, however deeply nested.
+
+    Args:
+        tree: where to look
+        prefix: the name of the enclosing definition, with a dot
+
+    Yields:
+        (full name, node) pairs.
+    """
+    for node in ast.iter_child_nodes(tree):
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield prefix + node.name, node
+            yield from definitions(node, f"{prefix}{node.name}.")
+        else:
+            yield from definitions(node, prefix)
+
+
+def own_nodes(function):
+    """Walk a function's body without entering functions inside it.
+
+    Args:
+        function: the function
+
+    Yields:
+        Each node.
+    """
+    waiting = list(function.body)
+    while waiting:
+        node = waiting.pop()
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            waiting += ast.iter_child_nodes(node)
+
+
+def gaps(name, node):
+    """List what a definition's docstring leaves out.
+
+    Args:
+        name: full name, for the message
+        node: the class or function
+
+    Returns:
+        One message for each gap.
+    """
+    doc = ast.get_docstring(node)
+    if not doc:
+        return [f"{name}: no docstring"]
+    # A test's name and summary say it all, because only pytest calls it.
+    if isinstance(node, ast.ClassDef) or node.name.startswith("test_"):
+        return []
+    found = []
+    signature = node.args
+    params = [*signature.posonlyargs, *signature.args, *signature.kwonlyargs]
+    params += [p for p in (signature.vararg, signature.kwarg) if p]
+    for param in params:
+        if param.arg not in ("self", "cls") and not re.search(rf"^    {param.arg}: \S", doc, re.MULTILINE):
+            found.append(f"{name}: argument {param.arg} is not described")
+    body = list(own_nodes(node))
+    if any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in body):
+        if "Yields:" not in doc:
+            found.append(f"{name}: no Yields section")
+    elif any(isinstance(n, ast.Return) and n.value for n in body) and "Returns:" not in doc:
+        found.append(f"{name}: no Returns section")
+    if any(isinstance(n, ast.Raise) and n.exc for n in body) and "Raises:" not in doc:
+        found.append(f"{name}: no Raises section")
+    return found
+
+
+@pytest.mark.parametrize("path", PYTHON, ids=name_of)
+def test_python_is_documented(path):
+    """Every module, class and function says what it does, takes, returns and raises."""
+    tree = ast.parse(path.read_text())
+    found = [] if ast.get_docstring(tree) else ["the module has no docstring"]
+    for name, node in definitions(tree):
+        found += gaps(name, node)
+    assert not found, "\n".join(found)
+
+
+@pytest.mark.parametrize("path", PYTHON, ids=name_of)
+def test_constants_are_explained(path):
+    """Every module-level constant has a comment above it."""
+    text = path.read_text()
+    lines = text.splitlines()
+    missing = []
+    for node in ast.parse(text).body:
+        targets = node.targets if isinstance(node, ast.Assign) else []
+        names = [n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name)]
+        if any(n.strip("_").isupper() for n in names) and not lines[node.lineno - 2].startswith("#"):
+            missing.append(names[0])
+    assert not missing
+
+
+@pytest.mark.parametrize("path", GROOVY, ids=name_of)
+def test_groovy_is_documented(path):
+    """Every Groovy file and method has Groovydoc that covers its parameters and result."""
+    text = path.read_text()
+    assert text.startswith("/**"), "the file has no description"
+    methods = re.finditer(r"^(?:private )?(def|void|\w+) (\w+)\(([^)]*)\) \{$", text, re.MULTILINE)
+    for kind, name, params in (m.groups() for m in methods):
+        doc = re.search(rf"/\*\*((?:(?!\*/).)*)\*/\n(?:private )?{kind} {name}\(", text, re.DOTALL)
+        assert doc, f"{name} has no Groovydoc"
+        for param in filter(None, params.split(",")):
+            word = param.split("=")[0].split()[-1]
+            assert f"@param {word} " in doc.group(1), f"{name}: {word} is not described"
+        assert kind == "void" or "@return" in doc.group(1), f"{name}: no @return"
+
+
+def test_jenkinsfile_stages_are_documented():
+    """The Jenkinsfile has a header, and a comment above every stage."""
+    lines = (ROOT / "Jenkinsfile").read_text().splitlines()
+    assert lines[0].startswith("/**")
+    for index, line in enumerate(lines):
+        if line.strip().startswith("stage("):
+            assert lines[index - 1].strip().endswith("*/"), line.strip()
+
+
+def keys(value, prefix=""):
+    """List the setting names in a JSON value.
+
+    Args:
+        value: any JSON value
+        prefix: the path so far, with a dot
+
+    Yields:
+        Dotted paths, such as claude.model.
+    """
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            yield prefix + key
+            yield from keys(inner, f"{prefix}{key}.")
+
+
+def test_settings_are_documented():
+    """Every setting in triage.json, and every config file, is in config/README.md."""
+    text = (ROOT / "config" / "README.md").read_text()
+    settings = json.loads((ROOT / "config" / "triage.json").read_text())
+    # Target names are the user's own, so they are described once as <name>.
+    settings["notify"]["targets"] = {"<name>": next(iter(settings["notify"]["targets"].values()))}
+    missing = [key for key in keys(settings) if f"`{key}`" not in text]
+    missing += [p.name for p in (ROOT / "config").glob("*.json") if f"`{p.name}`" not in text]
+    assert not missing
+
+
+def test_schema_fields_are_documented():
+    """Every field the agent returns has a description, which the agent also reads."""
+
+    def check(schema, path):
+        """Look at one level of the schema, then go deeper.
+
+        Args:
+            schema: the schema of one value
+            path: its name
+
+        Yields:
+            The name of each field without a description.
+        """
+        for name, field in schema.get("properties", {}).items():
+            if not field.get("description"):
+                yield f"{path}{name}"
+            yield from check(field.get("items", field), f"{path}{name}.")
+
+    schema = json.loads((ROOT / "config" / "output.schema.json").read_text())
+    assert not list(check(schema, ""))
+
+
+def test_readme_covers_every_part():
+    """The README names every code, agent and config file, and its images and links exist."""
+    text = (ROOT / "README.md").read_text()
+    code = [p for p in PYTHON if p.name != "__init__.py" and "tests" not in p.relative_to(ROOT).parts]
+    code += [*(ROOT / ".claude").rglob("*.md"), *(ROOT / "config").glob("*.json")]
+    code += [ROOT / "Jenkinsfile", ROOT / "CLAUDE.md", GROOVY[0]]
+    assert not [name_of(p) for p in code if name_of(p) not in text]
+    links = re.findall(r"\]\((?!https?:|#)([^)#]+)", text) + re.findall(r'src="([^"]+)"', text)
+    assert links and not [link for link in links if not (ROOT / link).exists()]
+    headings = re.findall(r"^#+ (.+)$", text, re.MULTILINE)
+    anchors = {re.sub(r"[^\w\- ]", "", h.lower()).strip().replace(" ", "-") for h in headings}
+    assert not set(re.findall(r"\]\(#([^)]+)\)", text)) - anchors
+
+
+def test_every_readme_step_shows_its_layer():
+    """Each step has its own colored banner, and it matches the summary table."""
+    text = (ROOT / "README.md").read_text()
+    table = dict(re.findall(r"^\| \[(\d+)\]\(#step-\S+\) \| \S+ (\w+) \|", text, re.MULTILINE))
+    banner = r'<img src="docs/images/(\w+)\.svg"[^>]*>\n\n### '
+    steps = dict((n, layer) for layer, n in re.findall(banner + r"Step (\d+):", text))
+    assert len(steps) == text.count("\n### Step ") == 16
+    assert steps == {number: layer.lower() for number, layer in table.items()}
+    assert len(re.findall(banner + "Setup", text)) == text.count("\n### Setup ")

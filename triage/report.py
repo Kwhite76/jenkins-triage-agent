@@ -11,27 +11,58 @@ import jsonschema
 
 from .context import ROOT
 
+# A link anywhere in text.
 _URL = re.compile(r"\bhttps?://[^\s<>\"'`)\]}]+", re.IGNORECASE)
 
 
 class InvalidReport(ValueError):
-    pass
+    """The agent's report can't be used. The message is safe to show."""
 
 
 def load_schema() -> dict:
+    """Read the output schema. The runner also gives it to Claude Code.
+
+    Returns:
+        The JSON Schema as a dict.
+    """
     return json.loads((ROOT / "config" / "output.schema.json").read_text("utf-8"))
 
 
 def is_allowed_link(url: str, prefixes: tuple[str, ...]) -> bool:
+    """Check that a link stays within the allowed places.
+
+    Args:
+        url: the link from the agent
+        prefixes: allowed places, from link_prefixes
+
+    Returns:
+        True if the link may be shown.
+    """
     # A browser resolves "..", so it could climb out of an allowed prefix.
     climbs = ".." in unquote(url) or "\\" in url or re.search(r"\s", url)
     return not climbs and url.lower().startswith(prefixes)
 
 
 def _defang(text: str, prefixes: tuple[str, ...]) -> str:
-    """Make links to unknown sites unclickable, so a log line can't plant one."""
+    """Make links to unknown sites unclickable, so a log line can't plant one.
+
+    Args:
+        text: text from the agent
+        prefixes: allowed places, from link_prefixes
+
+    Returns:
+        The text, with http changed to hxxp in unknown links.
+    """
 
     def swap(match: re.Match) -> str:
+        """Rewrite one link if it is not allowed.
+
+        Args:
+            match: the link that was found
+
+        Returns:
+            The link, changed if needed.
+        """
         url = match.group()
         return url if is_allowed_link(url, prefixes) else "hxxp" + url[4:]
 
@@ -39,7 +70,18 @@ def _defang(text: str, prefixes: tuple[str, ...]) -> str:
 
 
 def validate_report(report, prefixes: tuple[str, ...]) -> dict:
-    """Return a cleaned copy, or raise InvalidReport."""
+    """Check the report and drop anything that points outside the allowed places.
+
+    Args:
+        report: the agent's structured output
+        prefixes: allowed places, from link_prefixes
+
+    Returns:
+        A cleaned copy.
+
+    Raises:
+        InvalidReport: if it breaks the schema, or names a cause with no usable evidence
+    """
     try:
         jsonschema.validate(report, load_schema())
     except jsonschema.ValidationError as exc:
