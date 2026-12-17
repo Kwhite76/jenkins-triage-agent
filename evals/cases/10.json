@@ -1,0 +1,32 @@
+{
+ "job": "shop/reports/main",
+ "build": 5,
+ "repo": "acme/shop",
+ "commit": "a1a1a1a1a1a1",
+ "builds": {
+  "5": {
+   "result": "FAILURE",
+   "commit": "a1a1a1a1a1a1",
+   "log": [
+    "[Pipeline] stage (Report)",
+    "+ ./generate.sh",
+    "script returned exit code 1",
+    "[Pipeline] End of Pipeline",
+    "Finished: FAILURE"
+   ],
+   "changes": []
+  }
+ },
+ "commits": {
+  "a1a1a1a1a1a1": {
+   "message": "Start",
+   "files": [
+    "generate.sh"
+   ],
+   "patch": "+#!/bin/sh\n+./report > /dev/null 2>&1",
+   "pullRequest": null
+  }
+ },
+ "prs": {},
+ "files": {}
+}

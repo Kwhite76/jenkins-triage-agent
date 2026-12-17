@@ -1,0 +1,73 @@
+{
+ "job": "shop/orders/main",
+ "build": 55,
+ "repo": "acme/shop",
+ "commit": "b2b2b2b2b2b2",
+ "builds": {
+  "54": {
+   "result": "SUCCESS",
+   "commit": "a1a1a1a1a1a1",
+   "log": [
+    "[Pipeline] stage (Build)",
+    "+ mvn -B -q compile",
+    "[INFO] BUILD SUCCESS",
+    "[Pipeline] stage (Test)",
+    "+ mvn -B test",
+    "[INFO] Tests run: 214, Failures: 0, Errors: 0",
+    "Finished: SUCCESS"
+   ],
+   "changes": []
+  },
+  "55": {
+   "result": "FAILURE",
+   "commit": "b2b2b2b2b2b2",
+   "log": [
+    "+ mvn -B -q compile",
+    "[WARNING] The POM for com.fasterxml.jackson.core:jackson-databind:jar:2.99.0 is missing, no dependency information available",
+    "[ERROR] Failed to execute goal on project orders: Could not resolve dependencies: com.fasterxml.jackson.core:jackson-databind:jar:2.99.0 was not found in https://repo.acme.example/maven",
+    "[Pipeline] // stage",
+    "[Pipeline] End of Pipeline",
+    "ERROR: script returned exit code 1",
+    "Finished: FAILURE"
+   ],
+   "changes": [
+    {
+     "commit": "b2b2b2b2b2b2",
+     "message": "Bump jackson (#610)",
+     "files": [
+      "pom.xml"
+     ]
+    }
+   ]
+  }
+ },
+ "commits": {
+  "b2b2b2b2b2b2": {
+   "message": "Bump jackson (#610)",
+   "files": [
+    "pom.xml"
+   ],
+   "patch": "@@ -31 +31 @@\n-    <jackson.version>2.17.2</jackson.version>\n+    <jackson.version>2.99.0</jackson.version>",
+   "pullRequest": 610
+  },
+  "a1a1a1a1a1a1": {
+   "message": "Start",
+   "files": [],
+   "patch": "",
+   "pullRequest": null
+  }
+ },
+ "prs": {
+  "610": {
+   "number": 610,
+   "title": "Bump jackson",
+   "body": "",
+   "state": "merged",
+   "files": [
+    "pom.xml"
+   ],
+   "diff": "@@ -31 +31 @@\n-    <jackson.version>2.17.2</jackson.version>\n+    <jackson.version>2.99.0</jackson.version>"
+  }
+ },
+ "files": {}
+}

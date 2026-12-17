@@ -1,6 +1,19 @@
 # Plan: Jenkins failure triage agent
 
-Status: **awaiting approval**. No code is written until this is approved.
+Status: **approved and built** on 2026-12-17. Setup is in the [README](../README.md).
+
+Changes made while building:
+
+- **Subagents run in the foreground.** They start in the background by default, and Claude Code then asked for the final answer before they had reported back. The two parallel ones still run in parallel.
+- **The hooks load from `config/claude-settings.json`**, not `.claude/settings.json`. Otherwise they would block your own Claude Code sessions in this repo.
+- **The allowlist is per agent**, so log-analyst can't use a GitHub tool, for example.
+- **`vars/` and `Jenkinsfile` are at the top level**, because Jenkins looks for shared library steps in `vars/`.
+- **Slack blocks set `verbatim`**, or Slack turns a plain `@here` into a real one.
+- **Two small files were added:** `triage/context.py` (parameter checks and links) and `triage/report.py` (checks on the agent's answer).
+- **`evals/replay_mcp.py` was added**, so the evals can run without a Jenkins.
+
+The rest of this file is the plan as approved.
+
 The brief is in [SPEC.md](SPEC.md). Docs were checked on 2026-12-17.
 
 ## 1. Where the current docs change the brief

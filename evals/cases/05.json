@@ -1,0 +1,77 @@
+{
+ "job": "shop/images/main",
+ "build": 31,
+ "repo": "acme/shop",
+ "commit": "b2b2b2b2b2b2",
+ "builds": {
+  "30": {
+   "result": "SUCCESS",
+   "commit": "a1a1a1a1a1a1",
+   "log": [
+    "[Pipeline] stage (Build)",
+    "+ mvn -B -q compile",
+    "[INFO] BUILD SUCCESS",
+    "[Pipeline] stage (Test)",
+    "+ mvn -B test",
+    "[INFO] Tests run: 214, Failures: 0, Errors: 0",
+    "Finished: SUCCESS"
+   ],
+   "changes": []
+  },
+  "31": {
+   "result": "FAILURE",
+   "commit": "b2b2b2b2b2b2",
+   "log": [
+    "[Pipeline] stage (Image)",
+    "+ docker build -t shop/images:31 .",
+    "#9 [5/7] RUN npm ci",
+    "#9 41.20 npm ERR! code ENOSPC",
+    "#9 41.21 npm ERR! nospc ENOSPC: no space left on device, write",
+    "#9 ERROR: process \"/bin/sh -c npm ci\" did not complete successfully: exit code: 228",
+    "ERROR: failed to solve: process \"/bin/sh -c npm ci\" did not complete successfully",
+    "[Pipeline] // stage",
+    "[Pipeline] End of Pipeline",
+    "ERROR: script returned exit code 1",
+    "Finished: FAILURE"
+   ],
+   "changes": [
+    {
+     "commit": "b2b2b2b2b2b2",
+     "message": "Add alt text (#77)",
+     "files": [
+      "web/gallery.html"
+     ]
+    }
+   ]
+  }
+ },
+ "commits": {
+  "b2b2b2b2b2b2": {
+   "message": "Add alt text (#77)",
+   "files": [
+    "web/gallery.html"
+   ],
+   "patch": "+alt=\"\"",
+   "pullRequest": 77
+  },
+  "a1a1a1a1a1a1": {
+   "message": "Start",
+   "files": [],
+   "patch": "",
+   "pullRequest": null
+  }
+ },
+ "prs": {
+  "77": {
+   "number": 77,
+   "title": "Add alt text",
+   "body": "",
+   "state": "merged",
+   "files": [
+    "web/gallery.html"
+   ],
+   "diff": "+alt=\"\""
+  }
+ },
+ "files": {}
+}

@@ -1,0 +1,54 @@
+{
+ "job": "shop/web/nightly",
+ "build": 201,
+ "repo": "acme/shop",
+ "commit": "a1a1a1a1a1a1",
+ "builds": {
+  "200": {
+   "result": "SUCCESS",
+   "commit": "a1a1a1a1a1a1",
+   "log": [
+    "[Pipeline] stage (Build)",
+    "+ mvn -B -q compile",
+    "[INFO] BUILD SUCCESS",
+    "[Pipeline] stage (Test)",
+    "+ mvn -B test",
+    "[INFO] Tests run: 214, Failures: 0, Errors: 0",
+    "Finished: SUCCESS"
+   ],
+   "changes": []
+  },
+  "201": {
+   "result": "FAILURE",
+   "commit": "a1a1a1a1a1a1",
+   "log": [
+    "+ npm install",
+    "npm warn deprecated glob@7.2.3",
+    "added 1204 packages in 38s",
+    "+ npm run build",
+    "node_modules/@acme/icons/index.js:1",
+    "SyntaxError: The requested module './sprite.js' does not provide an export named 'default'",
+    "npm ERR! Lifecycle script `build` failed with error",
+    "[Pipeline] // stage",
+    "[Pipeline] End of Pipeline",
+    "ERROR: script returned exit code 1",
+    "Finished: FAILURE"
+   ],
+   "changes": []
+  }
+ },
+ "commits": {
+  "a1a1a1a1a1a1": {
+   "message": "Start",
+   "files": [
+    "package.json"
+   ],
+   "patch": "",
+   "pullRequest": null
+  }
+ },
+ "prs": {},
+ "files": {
+  "package.json": "{\"dependencies\": {\"@acme/icons\": \"^4.0.0\"}}"
+ }
+}

@@ -1,0 +1,79 @@
+{
+ "job": "shop/accounts/main",
+ "build": 18,
+ "repo": "acme/shop",
+ "commit": "b2b2b2b2b2b2",
+ "builds": {
+  "17": {
+   "result": "SUCCESS",
+   "commit": "a1a1a1a1a1a1",
+   "log": [
+    "[Pipeline] stage (Build)",
+    "+ mvn -B -q compile",
+    "[INFO] BUILD SUCCESS",
+    "[Pipeline] stage (Test)",
+    "+ mvn -B test",
+    "[INFO] Tests run: 214, Failures: 0, Errors: 0",
+    "Finished: SUCCESS"
+   ],
+   "changes": []
+  },
+  "18": {
+   "result": "FAILURE",
+   "commit": "b2b2b2b2b2b2",
+   "log": [
+    "[Pipeline] stage (Build)",
+    "+ mvn -B -q compile",
+    "[WARNING] 14 deprecation warnings",
+    "[ERROR] /workspace/src/main/java/com/acme/accounts/UserLookup.java:[12,16] cannot find symbol",
+    "[ERROR]   symbol:   method findByMail(java.lang.String)",
+    "[ERROR]   location: variable repo of type com.acme.accounts.UserRepository",
+    "[ERROR] Failed to execute goal maven-compiler-plugin:3.13.0:compile",
+    "[Pipeline] // stage",
+    "[Pipeline] End of Pipeline",
+    "ERROR: script returned exit code 1",
+    "Finished: FAILURE"
+   ],
+   "changes": [
+    {
+     "commit": "b2b2b2b2b2b2",
+     "message": "Rename email helpers (#92)",
+     "files": [
+      "src/main/java/com/acme/accounts/UserLookup.java"
+     ]
+    }
+   ]
+  }
+ },
+ "commits": {
+  "b2b2b2b2b2b2": {
+   "message": "Rename email helpers (#92)",
+   "files": [
+    "src/main/java/com/acme/accounts/UserLookup.java"
+   ],
+   "patch": "@@ -12 +12 @@\n-    return repo.findByEmail(email.toLowerCase());\n+    return repo.findByMail(email.toLowerCase());",
+   "pullRequest": 92
+  },
+  "a1a1a1a1a1a1": {
+   "message": "Start",
+   "files": [
+    "pom.xml"
+   ],
+   "patch": "",
+   "pullRequest": null
+  }
+ },
+ "prs": {
+  "92": {
+   "number": 92,
+   "title": "Rename email helpers",
+   "body": "",
+   "state": "merged",
+   "files": [
+    "src/main/java/com/acme/accounts/UserLookup.java"
+   ],
+   "diff": "@@ -12 +12 @@\n-    return repo.findByEmail(email.toLowerCase());\n+    return repo.findByMail(email.toLowerCase());"
+  }
+ },
+ "files": {}
+}

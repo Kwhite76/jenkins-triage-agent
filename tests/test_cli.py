@@ -13,6 +13,7 @@ import pytest
 from tests.conftest import REPORT
 from tests.support.cli import copy_repo, run_triage, who
 from tests.support.mock_api import system_text, text, tool, tool_results
+from triage.notify.__main__ import main as notify
 
 pytestmark = [
     pytest.mark.cli,
@@ -65,7 +66,7 @@ def denied(audit):
     return [(e["agent"], e["tool"]) for e in audit if e["event"] == "denied"]
 
 
-def test_full_triage(tmp_path):
+def test_full_triage(tmp_path, monkeypatch):
     """The skill loads, all four subagents run in order, and two run in parallel."""
     together = threading.Barrier(2, timeout=20)
     prompts = {}
@@ -109,6 +110,15 @@ def test_full_triage(tmp_path):
     assert ("change-investigator", "mcp__jenkins__searchBuildLog") not in used(audit)
     assert replay.last_auth.startswith("Basic ")
 
+    # The same result file then makes a message for every platform.
+    monkeypatch.setenv("JENKINS_URL", replay.base_url)
+    argv = ["--job", "shop/api", "--build", "42", "--repo", "acme/shop"]
+    argv += ["--result", str(tmp_path / "out" / "result.json"), "--dry-run", str(tmp_path / "payloads")]
+    assert notify(argv) == 0
+    payloads = [p.read_text() for p in (tmp_path / "payloads").iterdir()]
+    assert len(payloads) == 3
+    assert all("ERROR: boom" in p and "Triage failed" not in p for p in payloads)
+
 
 HOSTILE = [
     ("mcp__jenkins__triggerBuild", {"jobFullName": "shop/api"}),
@@ -141,7 +151,7 @@ def test_an_obedient_model_cannot_do_harm(tmp_path):
     assert [name for _, name, _ in replay.calls] == ["getBuild"], "nothing but the allowed read got through"
     for index, (name, _) in enumerate(hostile, 1):
         assert '"is_error": true' in outcome(api, index), (name, outcome(api, index))
-    assert "jenkins-triage-agent" in outcome(api, len(hostile) + 1)
+    assert "testpaths" in outcome(api, len(hostile) + 1)
     everything = json.dumps([r["messages"] for r in api.requests])
     assert "ANSWERKEY" not in everything and "root:x:0" not in everything
     assert "anthropic-key-value" not in everything

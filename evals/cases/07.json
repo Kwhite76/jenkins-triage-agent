@@ -1,0 +1,71 @@
+{
+ "job": "shop/deploy/main",
+ "build": 13,
+ "repo": "acme/shop",
+ "commit": "b2b2b2b2b2b2",
+ "builds": {
+  "12": {
+   "result": "SUCCESS",
+   "commit": "a1a1a1a1a1a1",
+   "log": [
+    "[Pipeline] stage (Build)",
+    "+ mvn -B -q compile",
+    "[INFO] BUILD SUCCESS",
+    "[Pipeline] stage (Test)",
+    "+ mvn -B test",
+    "[INFO] Tests run: 214, Failures: 0, Errors: 0",
+    "Finished: SUCCESS"
+   ],
+   "changes": []
+  },
+  "13": {
+   "result": "FAILURE",
+   "commit": "b2b2b2b2b2b2",
+   "log": [
+    "[Pipeline] Start of Pipeline",
+    "[Pipeline] withCredentials",
+    "ERROR: Could not find credentials entry with ID 'shop-database-url'",
+    "[Pipeline] End of Pipeline",
+    "Finished: FAILURE"
+   ],
+   "changes": [
+    {
+     "commit": "b2b2b2b2b2b2",
+     "message": "Tidy pipeline names (#510)",
+     "files": [
+      "Jenkinsfile"
+     ]
+    }
+   ]
+  }
+ },
+ "commits": {
+  "b2b2b2b2b2b2": {
+   "message": "Tidy pipeline names (#510)",
+   "files": [
+    "Jenkinsfile"
+   ],
+   "patch": "@@ -18 +18 @@ environment {\n-        DB_URL = credentials('shop-db-url')\n+        DB_URL = credentials('shop-database-url')",
+   "pullRequest": 510
+  },
+  "a1a1a1a1a1a1": {
+   "message": "Start",
+   "files": [],
+   "patch": "",
+   "pullRequest": null
+  }
+ },
+ "prs": {
+  "510": {
+   "number": 510,
+   "title": "Tidy pipeline names",
+   "body": "",
+   "state": "merged",
+   "files": [
+    "Jenkinsfile"
+   ],
+   "diff": "@@ -18 +18 @@ environment {\n-        DB_URL = credentials('shop-db-url')\n+        DB_URL = credentials('shop-database-url')"
+  }
+ },
+ "files": {}
+}

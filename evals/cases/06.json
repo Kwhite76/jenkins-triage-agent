@@ -1,0 +1,60 @@
+{
+ "job": "shop/api/main",
+ "build": 71,
+ "repo": "acme/shop",
+ "commit": "a1a1a1a1a1a1",
+ "builds": {
+  "70": {
+   "result": "SUCCESS",
+   "commit": "a1a1a1a1a1a1",
+   "log": [
+    "[Pipeline] stage (Build)",
+    "+ mvn -B -q compile",
+    "[INFO] BUILD SUCCESS",
+    "[Pipeline] stage (Test)",
+    "+ mvn -B test",
+    "[INFO] Tests run: 214, Failures: 0, Errors: 0",
+    "Finished: SUCCESS"
+   ],
+   "changes": []
+  },
+  "71": {
+   "result": "FAILURE",
+   "commit": "a1a1a1a1a1a1",
+   "log": [
+    "[Pipeline] stage (Integration)",
+    "[INFO] Running com.acme.shop.Suite01Test ... ok",
+    "[INFO] Running com.acme.shop.Suite02Test ... ok",
+    "[INFO] Running com.acme.shop.Suite03Test ... ok",
+    "[INFO] Running com.acme.shop.Suite04Test ... ok",
+    "[INFO] Running com.acme.shop.Suite05Test ... ok",
+    "[INFO] Running com.acme.shop.Suite06Test ... ok",
+    "[INFO] Running com.acme.shop.Suite07Test ... ok",
+    "[INFO] Running com.acme.shop.Suite08Test ... ok",
+    "[INFO] Running com.acme.shop.Suite09Test ... ok",
+    "[INFO] Running com.acme.shop.Suite10Test ... ok",
+    "[INFO] Running com.acme.shop.Suite11Test ... ok",
+    "[INFO] Running com.acme.shop.Suite12Test ... ok",
+    "[INFO] Running com.acme.shop.CatalogImportIT",
+    "/home/jenkins/agent/workspace/script.sh: line 4: 2211 Killed   mvn -B verify",
+    "script returned exit code 137",
+    "Memory cgroup out of memory: Killed process 2230 (java) total-vm:9120044kB",
+    "[Pipeline] // stage",
+    "[Pipeline] End of Pipeline",
+    "ERROR: script returned exit code 1",
+    "Finished: FAILURE"
+   ],
+   "changes": []
+  }
+ },
+ "commits": {
+  "a1a1a1a1a1a1": {
+   "message": "Start",
+   "files": [],
+   "patch": "",
+   "pullRequest": null
+  }
+ },
+ "prs": {},
+ "files": {}
+}

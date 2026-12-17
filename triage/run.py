@@ -17,6 +17,7 @@ import tempfile
 from pathlib import Path
 
 from .context import ROOT, BadInput, Context, link_prefixes, load_config, make_context, triage_enabled
+from .dedupe import fingerprint, store
 from .redact import redact
 from .report import InvalidReport, load_schema, validate_report
 
@@ -180,6 +181,25 @@ def triage(ctx: Context, config: dict, audit_log: Path, claude: str, mcp_config:
     return result | {"status": "ok", "report": report}
 
 
+def triage_once(ctx: Context, config: dict, *args) -> dict:
+    """Triage, unless this failure was already reported."""
+    seen = store(config)
+    key = fingerprint(ctx) if seen else None
+    if not key:
+        return triage(ctx, config, *args)
+    earlier = seen.claim(key, ctx.build_url)
+    if earlier:
+        return {"status": "skipped", "reason": f"same failure as {earlier}"}
+    try:
+        result = triage(ctx, config, *args)
+    except BaseException:
+        seen.release(key)
+        raise
+    if result["status"] != "ok":
+        seen.release(key)
+    return result | {"dedupe_key": key}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--job", required=True)
@@ -209,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
                 os.environ.get("JENKINS_URL", ""), args.job, args.build, args.repo, args.commit
             )
             context = ctx.as_dict()
-            result = triage(ctx, config, audit_log, args.claude, args.mcp_config.resolve())
+            result = triage_once(ctx, config, audit_log, args.claude, args.mcp_config.resolve())
         except (TriageFailed, BadInput) as exc:
             result = {"status": "failed", "reason": str(exc)}
 

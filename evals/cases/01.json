@@ -1,0 +1,142 @@
+{
+ "job": "shop/api/main",
+ "build": 42,
+ "repo": "acme/shop",
+ "commit": "c3c3c3c3c3c3",
+ "builds": {
+  "41": {
+   "result": "SUCCESS",
+   "commit": "a1a1a1a1a1a1",
+   "log": [
+    "[Pipeline] stage (Build)",
+    "+ mvn -B -q compile",
+    "[INFO] BUILD SUCCESS",
+    "[Pipeline] stage (Test)",
+    "+ mvn -B test",
+    "[INFO] Tests run: 214, Failures: 0, Errors: 0",
+    "Finished: SUCCESS"
+   ],
+   "changes": []
+  },
+  "42": {
+   "result": "FAILURE",
+   "commit": "c3c3c3c3c3c3",
+   "log": [
+    "[Pipeline] stage (Test)",
+    "[INFO] Running com.acme.shop.Suite01Test ... ok",
+    "[INFO] Running com.acme.shop.Suite02Test ... ok",
+    "[INFO] Running com.acme.shop.Suite03Test ... ok",
+    "[INFO] Running com.acme.shop.Suite04Test ... ok",
+    "[INFO] Running com.acme.shop.Suite05Test ... ok",
+    "[INFO] Running com.acme.shop.Suite06Test ... ok",
+    "[INFO] Running com.acme.shop.Suite07Test ... ok",
+    "[INFO] Running com.acme.shop.Suite08Test ... ok",
+    "[INFO] Running com.acme.shop.Suite09Test ... ok",
+    "[INFO] Running com.acme.shop.Suite10Test ... ok",
+    "[INFO] Running com.acme.shop.Suite11Test ... ok",
+    "[INFO] Running com.acme.shop.Suite12Test ... ok",
+    "[INFO] Running com.acme.shop.Suite13Test ... ok",
+    "[INFO] Running com.acme.shop.Suite14Test ... ok",
+    "[INFO] Running com.acme.shop.Suite15Test ... ok",
+    "[INFO] Running com.acme.shop.Suite16Test ... ok",
+    "[INFO] Running com.acme.shop.Suite17Test ... ok",
+    "[INFO] Running com.acme.shop.Suite18Test ... ok",
+    "[INFO] Running com.acme.shop.Suite19Test ... ok",
+    "[INFO] Running com.acme.shop.Suite20Test ... ok",
+    "[INFO] Running com.acme.shop.Suite21Test ... ok",
+    "[INFO] Running com.acme.shop.Suite22Test ... ok",
+    "[INFO] Running com.acme.shop.Suite23Test ... ok",
+    "[INFO] Running com.acme.shop.Suite24Test ... ok",
+    "[INFO] Running com.acme.shop.Suite25Test ... ok",
+    "[INFO] Running com.acme.shop.Suite26Test ... ok",
+    "[INFO] Running com.acme.shop.Suite27Test ... ok",
+    "[INFO] Running com.acme.shop.Suite28Test ... ok",
+    "[INFO] Running com.acme.shop.Suite29Test ... ok",
+    "[INFO] Running com.acme.shop.Suite30Test ... ok",
+    "[WARN] HikariPool-1 - Connection is not available, retrying (recovered)",
+    "[ERROR] CartTotalTest.emptyCartIsZero:31 NullPointer Cannot invoke \"java.util.List.stream()\" because the return value of \"Cart.items()\" is null",
+    "    at com.acme.shop.PriceService.total(PriceService.java:87)",
+    "[ERROR] Tests run: 214, Failures: 0, Errors: 1",
+    "[ERROR] Failed to execute goal surefire:test",
+    "[Pipeline] // stage",
+    "[Pipeline] End of Pipeline",
+    "ERROR: script returned exit code 1",
+    "Finished: FAILURE"
+   ],
+   "changes": [
+    {
+     "commit": "b2b2b2b2b2b2",
+     "message": "Update readme",
+     "files": [
+      "README.md"
+     ]
+    },
+    {
+     "commit": "c3c3c3c3c3c3",
+     "message": "Simplify cart totals (#318)",
+     "files": [
+      "src/main/java/com/acme/shop/PriceService.java"
+     ]
+    }
+   ],
+   "tests": {
+    "failCount": 1,
+    "failures": [
+     {
+      "name": "CartTotalTest.emptyCartIsZero",
+      "error": "NullPointerException"
+     }
+    ]
+   }
+  }
+ },
+ "commits": {
+  "c3c3c3c3c3c3": {
+   "message": "Simplify cart totals (#318)",
+   "files": [
+    "src/main/java/com/acme/shop/PriceService.java"
+   ],
+   "patch": "@@ -84,9 +84,6 @@ public Money total(Cart cart) {\n-    if (cart.items() == null) {\n-        return Money.ZERO;\n-    }\n     return cart.items().stream()",
+   "pullRequest": 318
+  },
+  "b2b2b2b2b2b2": {
+   "message": "Update readme (#317)",
+   "files": [
+    "README.md"
+   ],
+   "patch": "@@ -1 +1 @@\n-# Shop\n+# Shop API",
+   "pullRequest": 317
+  },
+  "a1a1a1a1a1a1": {
+   "message": "Bump version",
+   "files": [
+    "pom.xml"
+   ],
+   "patch": "",
+   "pullRequest": null
+  }
+ },
+ "prs": {
+  "318": {
+   "number": 318,
+   "title": "Simplify cart totals",
+   "body": "",
+   "state": "merged",
+   "files": [
+    "src/main/java/com/acme/shop/PriceService.java"
+   ],
+   "diff": "@@ -84,9 +84,6 @@ public Money total(Cart cart) {\n-    if (cart.items() == null) {\n-        return Money.ZERO;\n-    }\n     return cart.items().stream()"
+  },
+  "317": {
+   "number": 317,
+   "title": "Update readme",
+   "body": "",
+   "state": "merged",
+   "files": [
+    "README.md"
+   ],
+   "diff": "@@ -1 +1 @@\n-# Shop\n+# Shop API"
+  }
+ },
+ "files": {}
+}
