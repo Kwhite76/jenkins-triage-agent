@@ -126,6 +126,14 @@ def test_a_change_of_line_breaks_is_visible():
     assert "-one\r" in make_diff(changes) and changed_lines(changes) == 2
 
 
+def test_the_end_of_the_file_is_shown_as_git_does():
+    """No extra blank line, and a removed last line break is visible."""
+    diff = make_diff(apply(edit()))
+    assert diff.endswith("+    return sum(cart or [])")
+    diff = make_diff(apply(edit(old="sum(cart)\n", new="sum(cart)")))
+    assert "No newline at end of file" in diff
+
+
 def test_size_limits():
     """Too many lines, too many files and very long lines are refused."""
     with pytest.raises(UnsafeChange, match="lines, and the limit"):

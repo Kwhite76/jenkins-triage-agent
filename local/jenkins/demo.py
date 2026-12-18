@@ -271,6 +271,8 @@ def show_triage(jenkins: Jenkins, failed_build: int, folder: Path, pause: float 
     print(f"\nCategory     {report['category']} ({report['confidence']} confidence)")
     print(f"Root cause   {report['root_cause']}")
     print(f"PRs          {', '.join('#' + str(p['number']) for p in report['suspect_prs']) or 'none'}")
+    ruled_out = ", ".join(f"#{pr['number']}" for pr in report["other_prs"]) or "none"
+    print(f"Ruled out    {ruled_out if result.get('prs_checked') else 'recent PRs were not checked'}")
     print(f"Next step    {report['suggested_next_step']}")
     print(f"Cost         ${result.get('cost_usd') or 0:.2f} (Claude Code's estimate)")
     merged = show_fix(read_artifact(jenkins, build["number"], "fix.json", folder))

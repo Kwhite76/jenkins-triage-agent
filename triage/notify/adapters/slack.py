@@ -1,5 +1,8 @@
-"""Slack incoming webhook, Block Kit.
+"""Slack incoming webhook: Block Kit, with each section in its own colored attachment.
 
+Slack calls attachments a legacy feature, but nothing else there can have a color.
+
+https://docs.slack.dev/legacy/legacy-messaging/legacy-secondary-message-attachments/
 https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/
 https://docs.slack.dev/messaging/formatting-message-text
 """
@@ -7,12 +10,16 @@ https://docs.slack.dev/messaging/formatting-message-text
 from __future__ import annotations
 
 from ..base import BaseAdapter, Response
-from ..message import ZERO_WIDTH, Code, Link, Section, Text
+from ..message import COLORS, DOTS, ZERO_WIDTH, Code, Link, Section, Text
 
 # Slack's limit for one message.
 MAX_BLOCKS = 50
 # Slack's limit for the text of one section.
 MAX_TEXT = 3000
+# Slack's limit for a header.
+MAX_HEADER = 150
+# Slack's limit for attachments in one message.
+MAX_ATTACHMENTS = 20
 
 
 def escape(text: str) -> str:
@@ -60,11 +67,23 @@ def block(text: str) -> dict:
     return {"type": "section", "text": {"type": "mrkdwn", "text": text, "verbatim": True}}
 
 
+def header(text: str) -> dict:
+    """Make a block in Slack's largest text.
+
+    Args:
+        text: always our own wording
+
+    Returns:
+        The block.
+    """
+    return {"type": "header", "text": {"type": "plain_text", "text": text[:MAX_HEADER], "emoji": True}}
+
+
 class Adapter(BaseAdapter):
-    """Formats and sends a Slack message made of Block Kit blocks."""
+    """Formats and sends a Slack message with a title and one attachment for each section."""
 
     def render(self, sections: list[Section]) -> dict:
-        """Build one block for each section. A long root cause is split over several.
+        """Build the title, then a colored attachment for each section. Long text gets several blocks.
 
         Args:
             sections: the message, in display order
@@ -72,30 +91,36 @@ class Adapter(BaseAdapter):
         Returns:
             The payload as a dict.
         """
-        blocks = []
-        for section in sections:
-            text = f"*{section.label}*"
+        head, *rest = sections
+        name, link = head.parts
+        place = f"*{escape(name.value)}*  <{escape(link.url)}|{escape(link.label)}>"
+        attachments = []
+        for section in rest:
+            blocks, text = [header(section.label)], ""
             for part in section.parts:
                 if isinstance(part, Link):
-                    text += f"\n<{escape(part.url)}|{escape(part.label)}>"
+                    text += f"\n<{escape(part.url)}|{escape(part.label)}> {escape(part.note)}".rstrip()
                 elif isinstance(part, Code):
                     safe = part.value.replace("```", ZERO_WIDTH.join("```"))
                     text += f"\n```{escape(safe)}```"
                 elif isinstance(part, Text):
-                    first, *rest = pieces(part.value, MAX_TEXT - 100)
-                    if rest:
-                        blocks += [block(text), *(block(p) for p in [first, *rest[:-1]])]
-                        text = rest[-1]
-                    else:
-                        text += f"\n{first}"
-            blocks.append(block(text))
-        head = sections[0]
-        # Shown in notifications, where blocks are not.
-        summary = f"{head.label}: {head.parts[0].value}"
-        return {"text": escape(summary)[:MAX_TEXT], "blocks": blocks, "unfurl_links": False}
+                    first, *more = pieces(part.value, MAX_TEXT - 100)
+                    text += f"\n{first}"
+                    for piece in more:
+                        blocks.append(block(text.strip()))
+                        text = piece
+            blocks.append(block(text.strip()))
+            attachments.append({"color": COLORS[section.tone], "blocks": blocks})
+        return {
+            # Shown in notifications, where blocks are not.
+            "text": escape(f"{head.label}: {name.value}")[:MAX_TEXT],
+            "blocks": [header(f"{DOTS[head.tone]} {head.label}"), block(place)],
+            "attachments": attachments,
+            "unfurl_links": False,
+        }
 
     def fits(self, payload: dict) -> bool:
-        """Check the number of blocks and the length of each one.
+        """Check the number of blocks and attachments, and the length of each block.
 
         Args:
             payload: the payload from render
@@ -103,8 +128,12 @@ class Adapter(BaseAdapter):
         Returns:
             True if it can be sent.
         """
-        blocks = payload["blocks"]
-        return len(blocks) <= MAX_BLOCKS and all(len(b["text"]["text"]) <= MAX_TEXT for b in blocks)
+        blocks = [*payload["blocks"], *(b for a in payload["attachments"] for b in a["blocks"])]
+        return (
+            len(blocks) <= MAX_BLOCKS
+            and len(payload["attachments"]) <= MAX_ATTACHMENTS
+            and all(len(b["text"]["text"]) <= MAX_TEXT for b in blocks)
+        )
 
     def accepted(self, response: Response) -> bool:
         """Check for status 200 with the body ok.

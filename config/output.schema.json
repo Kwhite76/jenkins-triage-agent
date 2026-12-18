@@ -10,6 +10,7 @@
     "confidence",
     "evidence",
     "suspect_prs",
+    "other_prs",
     "suggested_next_step"
   ],
   "properties": {
@@ -111,6 +112,40 @@
             "type": "string",
             "maxLength": 500,
             "description": "How that change could cause the error"
+          }
+        }
+      }
+    },
+    "other_prs": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "Other recent PRs that were looked at and ruled out, most relevant first. Include one that was reverted before the failing build.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "number",
+          "title",
+          "url",
+          "reason"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "description": "PR number"
+          },
+          "title": {
+            "type": "string",
+            "description": "PR title"
+          },
+          "url": {
+            "type": "string",
+            "description": "Full GitHub URL"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "Why it did not cause this failure"
           }
         }
       }

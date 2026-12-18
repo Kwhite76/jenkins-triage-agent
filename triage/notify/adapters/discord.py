@@ -1,4 +1,4 @@
-"""Discord webhook, one embed.
+"""Discord webhook: a large title, then one embed for each section, in its color.
 
 https://docs.discord.com/developers/resources/webhook
 """
@@ -9,23 +9,16 @@ import json
 import re
 
 from ..base import BaseAdapter, Response
-from ..message import ZERO_WIDTH, Code, Link, Section, Text
+from ..message import COLORS, DOTS, ZERO_WIDTH, Code, Link, Section, Text
 
+# Discord's limit for the plain part of a message, above the embeds.
+MAX_CONTENT = 2000
 # Discord's limit for an embed's description.
 MAX_DESCRIPTION = 4096
 # Discord's limit for all the text in a message's embeds.
-MAX_EMBED = 6000
-# Discord's limit for an embed's title.
-MAX_TITLE = 256
-# The side bar is red for a diagnosis. These messages have their own color.
-COLORS = {
-    "Triage failed": 0x8A8886,
-    "Fix proposed": 0x0F6CBD,
-    "Fix merged": 0x107C10,
-    "Fix needs a person": 0xF7630C,
-}
-# The color of every other message.
-RED = 0xD13438
+MAX_EMBEDS_TEXT = 6000
+# Discord's limit for embeds in one message.
+MAX_EMBEDS = 10
 
 
 def escape(text: str) -> str:
@@ -54,10 +47,10 @@ def size(text: str) -> int:
 
 
 class Adapter(BaseAdapter):
-    """Formats and sends a Discord message with one embed."""
+    """Formats and sends a Discord message with a title and one embed for each section."""
 
     def render(self, sections: list[Section]) -> dict:
-        """Build one embed, with every section in its description.
+        """Put the title above the embeds, because only there is a heading really large.
 
         Args:
             sections: the message, in display order
@@ -67,29 +60,29 @@ class Adapter(BaseAdapter):
         """
         head, *rest = sections
         name, link = head.parts
-        # Everything goes in the description, because Discord always shows
-        # embed fields after it and that would change the order.
-        lines = [f"[{link.label}]({link.url})"]
+        # The angle brackets stop Discord from adding a preview of the page.
+        place = f"**{escape(name.value)}** [{link.label}](<{link.url}>)"
+        embeds = []
         for section in rest:
-            lines.append(f"**{section.label}**")
+            lines = [f"## {section.label}"]
             for part in section.parts:
                 if isinstance(part, Link):
-                    lines.append(f"[{part.label}]({part.url})")
+                    lines.append(f"[{part.label}]({part.url}) {escape(part.note)}".rstrip())
                 elif isinstance(part, Code):
                     safe = part.value.replace("```", ZERO_WIDTH.join("```"))
-                    lines.append(f"```\n{safe}\n```")
+                    # Discord colors added and removed lines itself.
+                    lines.append(f"```{'diff' if part.diff else ''}\n{safe}\n```")
                 elif isinstance(part, Text):
                     lines.append(escape(part.value))
-        embed = {
-            "title": escape(f"{head.label}: {name.value}")[:MAX_TITLE].rstrip("\\"),
-            "url": link.url,
-            "description": "\n".join(lines),
-            "color": COLORS.get(head.label, RED),
+            embeds.append({"description": "\n".join(lines), "color": int(COLORS[section.tone][1:], 16)})
+        return {
+            "content": f"# {DOTS[head.tone]} {head.label}\n{place}",
+            "embeds": embeds,
+            "allowed_mentions": {"parse": []},
         }
-        return {"embeds": [embed], "allowed_mentions": {"parse": []}}
 
     def fits(self, payload: dict) -> bool:
-        """Check the lengths of the title, the description and both together.
+        """Check the number of embeds, the length of each and all of them together.
 
         Args:
             payload: the payload from render
@@ -97,9 +90,13 @@ class Adapter(BaseAdapter):
         Returns:
             True if it can be sent.
         """
-        embed = payload["embeds"][0]
-        description, title = size(embed["description"]), size(embed["title"])
-        return description <= MAX_DESCRIPTION and title <= MAX_TITLE and description + title <= MAX_EMBED
+        lengths = [size(embed["description"]) for embed in payload["embeds"]]
+        return (
+            size(payload["content"]) <= MAX_CONTENT
+            and len(lengths) <= MAX_EMBEDS
+            and max(lengths) <= MAX_DESCRIPTION
+            and sum(lengths) <= MAX_EMBEDS_TEXT
+        )
 
     def address(self, webhook: str) -> str:
         """Ask Discord to confirm that the message was saved.

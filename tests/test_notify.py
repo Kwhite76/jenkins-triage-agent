@@ -14,6 +14,7 @@ from triage.context import load_config, make_context
 from triage.notify import __main__ as cli
 from triage.notify import adapters, base, message
 from triage.notify.base import Response, SendFailed
+from triage.notify.message import COLORS
 
 # Every adapter that exists.
 KINDS = sorted(m.name for m in pkgutil.iter_modules(adapters.__path__))
@@ -21,8 +22,8 @@ KINDS = sorted(m.name for m in pkgutil.iter_modules(adapters.__path__))
 CTX = make_context("https://jenkins.example/", "shop/api", 42, "acme/shop")
 # The fields, in the order every platform must show them.
 ORDER = [
-    "Build failed", "Category", "Confidence", "Root cause",
-    "Top evidence", "Likely related PRs", "Next step",
+    "Build failed", "What happened", "Why it failed", "What changed before it failed",
+    "Other recent PRs checked", "Evidence", "Next step",
 ]  # fmt: skip
 # What each platform answers when it takes a message.
 SUCCESS = {
@@ -123,7 +124,7 @@ def build(adapter, report):
     Returns:
         The payload.
     """
-    return adapter.build(message.versions(CTX, report))
+    return adapter.build(message.versions(CTX, report | {"prs_checked": True}))
 
 
 def test_every_platform_has_fixtures():
@@ -139,8 +140,9 @@ def test_normal_result(adapter, report):
     assert spots == sorted(spots), "fields are out of order"
     assert text.index("Build failed") < spots[0]
     for expected in (
-        CTX.build_url, "shop/api #42", "code", "high", report["root_cause"],
+        CTX.build_url, "shop/api #42", report["summary"], "code", "high", report["root_cause"],
         report["evidence"][0]["excerpt"], "PR #7", report["suspect_prs"][0]["url"],
+        report["suspect_prs"][0]["reason"], "PR #6", report["other_prs"][0]["reason"],
         report["suggested_next_step"],
     ):  # fmt: skip
         assert expected in text
@@ -167,6 +169,8 @@ def test_worst_case_still_keeps_root_cause_and_link(adapter, report, char):
     report["evidence"] = [{**report["evidence"][0], "source": char * 900, "excerpt": char * 2000}] * 10
     pr = {**report["suspect_prs"][0], "title": char * 900, "file": char * 900, "reason": char * 500}
     report["suspect_prs"] = [pr] * 5
+    report["other_prs"] = [{**report["other_prs"][0], "title": char * 900, "reason": char * 300}] * 10
+    report["summary"] = char * 300
     payload = build(adapter, report)
     assert adapter.fits(payload)
     assert CTX.build_url in shown(payload)
@@ -180,10 +184,22 @@ def root_cause_of(payload):
         payload: what would be sent
 
     Returns:
-        The text from Root cause to Top evidence.
+        The text between its heading and the next one.
     """
     text = decoded(payload)
-    return text[text.index("Root cause") : text.index("Top evidence")]
+    return text[text.index("Why it failed") : text.index("What changed before it failed")]
+
+
+def slack_blocks(payload):
+    """List every block of a Slack message, also those inside attachments.
+
+    Args:
+        payload: what would be sent
+
+    Returns:
+        The blocks, in display order.
+    """
+    return payload["blocks"] + [b for a in payload["attachments"] for b in a["blocks"]]
 
 
 def test_root_cause_is_complete_when_slack_splits_it(report):
@@ -191,8 +207,9 @@ def test_root_cause_is_complete_when_slack_splits_it(report):
     report["root_cause"] = "<&>" * 500
     slack = cli.load_adapter("slack")
     payload = build(slack, report)
-    assert all(len(b["text"]["text"]) <= 3000 for b in payload["blocks"])
-    assert not any(re.search(r"&\w*$", b["text"]["text"]) for b in payload["blocks"])
+    blocks = slack_blocks(payload)
+    assert all(len(b["text"]["text"]) <= 3000 for b in blocks)
+    assert not any(re.search(r"&\w*$", b["text"]["text"]) for b in blocks)
     assert root_cause_of(payload).count("<") == 500
 
 
@@ -220,6 +237,8 @@ def test_mentions_are_harmless_everywhere(adapter, report):
     report["root_cause"] = report["suggested_next_step"] = MENTIONS
     report["evidence"][0].update(source=MENTIONS, excerpt=f"INFO starting\n{MENTIONS}")
     report["suspect_prs"][0].update(title=MENTIONS, file=MENTIONS, reason=MENTIONS)
+    report["other_prs"][0].update(title=MENTIONS, reason=MENTIONS)
+    report["summary"] = MENTIONS
     payload = build(adapter, report)
     assert "everyone" in shown(payload)
     assert not LIVE.search(shown(payload))
@@ -232,19 +251,21 @@ def test_discord_allows_no_mentions(report):
 
 def test_slack_does_not_auto_link_names(report):
     """Slack is told not to turn plain names into mentions."""
-    blocks = build(cli.load_adapter("slack"), report)["blocks"]
-    assert all(b["text"]["verbatim"] is True for b in blocks)
+    blocks = slack_blocks(build(cli.load_adapter("slack"), report))
+    prose = [b for b in blocks if b["type"] == "section"]
+    assert prose and all(b["text"]["verbatim"] is True for b in prose)
 
 
 def test_teams_puts_untrusted_text_only_where_markdown_is_off(report):
     """The agent's text never reaches a Teams element that reads Markdown."""
-    for target in (report["evidence"][0], report["suspect_prs"][0]):
+    for target in (report["evidence"][0], report["suspect_prs"][0], report["other_prs"][0]):
         for key in ("source", "excerpt", "title", "file", "reason"):
             if key in target:
                 target[key] = "UNTRUSTED"
-    report["root_cause"] = report["suggested_next_step"] = "UNTRUSTED"
+    report["root_cause"] = report["suggested_next_step"] = report["summary"] = "UNTRUSTED"
     card = build(cli.load_adapter("teams"), report)["attachments"][0]["content"]
-    markdown = [e["text"] for e in card["body"] if e["type"] == "TextBlock"]
+    elements = card["body"] + [e for box in card["body"] for e in box.get("items", [])]
+    markdown = [e["text"] for e in elements if e["type"] == "TextBlock"]
     assert markdown and not any("UNTRUSTED" in t for t in markdown)
     assert "entities" not in card["msteams"]
 
@@ -375,6 +396,7 @@ FIX = {
     "title": "Restore the empty cart check",
     "explanation": "An empty cart counts as no items again.",
     "files": {"src/PriceService.java": "..."},
+    "diff": "--- a/src/PriceService.java\n+++ b/src/PriceService.java\n@@ -88 +88 @@\n-sum(x)\n+sum(x or [])",
     "pull": {"number": 8, "url": "https://github.com/acme/shop/pull/8"},
     "review": {"verdict": "approve", "summary": "The test now gets 0.", "concerns": ["No log line."]},
 }
@@ -384,8 +406,10 @@ def test_fix_opened_message(adapter, report):
     """It says what happened, why, how it is fixed, where, and what comes next, in that order."""
     text = shown(adapter.build(message.fix_opened(CTX, report, FIX, True)))
     expected = [
-        "Fix proposed", "shop/api #42", report["summary"], report["root_cause"], FIX["explanation"],
-        "src/PriceService.java", "PR #8", FIX["title"], "PR #7", "merged at once", "No tests have run",
+        "Fix proposed", "shop/api #42", "What happened", report["summary"], "Why it failed",
+        report["root_cause"], "What changed before it failed", "PR #7", "Other recent PRs checked",
+        "What the fix changes", "PR #8", FIX["title"], FIX["explanation"], "Changed: src/PriceService.java",
+        "-sum(x)", "+sum(x or [])", "Next step", "merged at once", "No tests have run",
     ]  # fmt: skip
     spots = [text.index(part) for part in expected]
     assert spots == sorted(spots)
@@ -393,16 +417,19 @@ def test_fix_opened_message(adapter, report):
     assert "a person can merge it" in shown(adapter.build(message.fix_opened(CTX, report, FIX, False)))
 
 
-def test_fix_finished_message(adapter):
+def test_fix_finished_message(adapter, report):
     """A merge and a fix that waits for a person read differently."""
-    text = shown(adapter.build(message.fix_finished(CTX, FIX)))
-    for part in ("Fix merged", "PR #8", "The test now gets 0.", "No log line.", "No tests ran", "main"):
+    text = shown(adapter.build(message.fix_finished(CTX, report, FIX)))
+    for part in (
+        "Fix merged", report["summary"], report["root_cause"], "PR #7", "PR #8", FIX["explanation"],
+        "+sum(x or [])", "The test now gets 0.", "No log line.", "No tests ran", "main",
+    ):  # fmt: skip
         assert part in text
     held = FIX | {"status": "held", "reason": "the reviewer rejected it"}
-    text = shown(adapter.build(message.fix_finished(CTX, held)))
+    text = shown(adapter.build(message.fix_finished(CTX, report, held)))
     assert "Fix needs a person" in text and "rejected it" in text and "Fix merged" not in text
     del held["review"]
-    assert "no finished review" in shown(adapter.build(message.fix_finished(CTX, held)))
+    assert "no finished review" in shown(adapter.build(message.fix_finished(CTX, report, held)))
 
 
 @pytest.mark.parametrize("char", ["&", "<", "*", "\\", "漢", "😀"])
@@ -413,12 +440,72 @@ def test_the_longest_fix_messages_fit(adapter, report, char):
     review = {"summary": char * 800, "concerns": [char * 300] * 8}
     files = {f"{'x' * 200}{n}": "" for n in range(5)}
     long = FIX | {"title": char * 100, "explanation": char * 1000, "files": files, "review": review}
+    long["diff"] = f"+{char * 200}\n" * 50
     payload = adapter.build(message.fix_opened(CTX, report, long, True))
     assert adapter.fits(payload) and FIX["pull"]["url"] in shown(payload)
-    text = decoded(payload)
-    assert text[text.index("Why it failed") : text.index("How it is fixed")].count(char) >= 1500
-    payload = adapter.build(message.fix_finished(CTX, long | {"status": "held", "reason": char * 900}))
+    assert root_cause_of(payload).count(char) >= 1500
+    long |= {"status": "held", "reason": char * 900}
+    payload = adapter.build(message.fix_finished(CTX, report, long))
     assert adapter.fits(payload) and FIX["pull"]["url"] in shown(payload)
+
+
+def every_message(report):
+    """Make each kind of message once.
+
+    Args:
+        report: a valid report
+
+    Returns:
+        The versions of each message, by its title.
+    """
+    held = FIX | {"status": "held", "reason": "the reviewer rejected it"}
+    return {
+        "Build failed": message.versions(CTX, report, "flaky is not fixed"),
+        "Fix proposed": message.fix_opened(CTX, report, FIX, True),
+        "Fix merged": message.fix_finished(CTX, report, FIX),
+        "Fix needs a person": message.fix_finished(CTX, report, held),
+        "Triage failed": [message.failed(CTX, "timed out")],
+    }
+
+
+def test_every_message_says_what_why_what_changed_and_what_next(report):
+    """Readers find the same parts everywhere, each in its own color."""
+    for title, versions in every_message(report).items():
+        for sections in versions:
+            labels = {section.label: section.tone for section in sections}
+            assert sections[0].label == title
+            assert labels["What happened"] == "problem"
+            assert next(tone for label, tone in labels.items() if label.startswith("Why")) == "cause"
+            assert labels["What changed before it failed"] == "change" and labels["Next step"] == "next"
+            assert title not in ("Fix proposed", "Fix merged") or labels["What the fix changes"] == "good"
+
+
+def test_titles_are_large_and_sections_are_colored(report):
+    """Each platform uses its own way to do that."""
+    for title, versions in every_message(report).items():
+        sections = next(iter(versions))
+        colors = [COLORS[section.tone] for section in sections[1:]]
+        discord = cli.load_adapter("discord").render(sections)
+        assert re.match(rf"# \S+ {title}\n", discord["content"])
+        assert [f"#{e['color']:06X}" for e in discord["embeds"]] == colors
+        assert all(e["description"].startswith("## ") for e in discord["embeds"])
+        slack = cli.load_adapter("slack").render(sections)
+        assert slack["blocks"][0]["type"] == "header" and title in slack["blocks"][0]["text"]["text"]
+        assert [a["color"] for a in slack["attachments"]] == colors
+        assert all(a["blocks"][0]["type"] == "header" for a in slack["attachments"])
+        body = cli.load_adapter("teams").render(sections)["attachments"][0]["content"]["body"]
+        assert body[0]["size"] == "ExtraLarge" and title in body[0]["text"]
+        boxes = [e for e in body if e["type"] == "Container"]
+        assert len(boxes) == len(colors) and len({box["style"] for box in boxes}) >= 4
+        assert all(box["items"][0]["size"] == "Large" for box in boxes)
+
+
+def test_unchecked_pull_requests_are_admitted(adapter, report):
+    """If the PRs were never listed, the message says so, whatever the agent claims."""
+    text = shown(adapter.build(message.versions(CTX, report)))
+    assert "were not checked" in text and "PR #6" not in text
+    report |= {"prs_checked": True, "other_prs": []}
+    assert "No others needed a closer look" in shown(adapter.build(message.versions(CTX, report)))
 
 
 def test_mentions_are_harmless_in_fix_messages(adapter, report):
@@ -427,7 +514,7 @@ def test_mentions_are_harmless_in_fix_messages(adapter, report):
     nasty = FIX | {"title": MENTIONS, "explanation": MENTIONS, "files": {MENTIONS: ""}, "review": review}
     for versions in (
         message.fix_opened(CTX, report, nasty, True),
-        message.fix_finished(CTX, nasty | {"status": "held", "reason": MENTIONS}),
+        message.fix_finished(CTX, report, nasty | {"status": "held", "reason": MENTIONS}),
     ):
         text = shown(adapter.build(versions))
         assert "everyone" in text and not LIVE.search(text)
@@ -503,7 +590,7 @@ def ok(report):
     Returns:
         The contents of result.json.
     """
-    return {"status": "ok", "context": CTX.as_dict(), "report": report}
+    return {"status": "ok", "context": CTX.as_dict(), "report": report, "prs_checked": True}
 
 
 def test_sends_to_every_target(notify, report):

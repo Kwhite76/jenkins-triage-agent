@@ -143,6 +143,19 @@ def apply_edits(
     return changes
 
 
+def split_lines(text: str) -> list[str]:
+    """Split text for a diff, and mark a missing line break at the end the way Git does.
+
+    Args:
+        text: a file's content
+
+    Returns:
+        Its lines.
+    """
+    *lines, last = text.split("\n")
+    return [*lines, f"{last}\n\\ No newline at end of file"] if last else lines
+
+
 def diff_lines(change: FileChange) -> list[str]:
     """Compare one file before and after.
 
@@ -154,7 +167,7 @@ def diff_lines(change: FileChange) -> list[str]:
     Returns:
         The lines of a unified diff. The first two name the file.
     """
-    old, new = change.old.split("\n"), change.new.split("\n")
+    old, new = split_lines(change.old), split_lines(change.new)
     return list(difflib.unified_diff(old, new, f"a/{change.path}", f"b/{change.path}", lineterm=""))
 
 

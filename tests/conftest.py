@@ -37,6 +37,14 @@ REPORT = {
             "reason": "Likely related PR: it edits the line that throws.",
         }
     ],
+    "other_prs": [
+        {
+            "number": 6,
+            "title": "Update readme",
+            "url": "https://github.com/acme/shop/pull/6",
+            "reason": "It changes only the readme.",
+        }
+    ],
     "suggested_next_step": "Restore the empty cart check.",
 }
 

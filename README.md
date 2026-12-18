@@ -7,7 +7,7 @@ The agents only read. Ordinary code checks each proposed change, opens the pull 
 > [!WARNING]
 > **Auto-fix merges without running your tests first.** The only check before a merge is another agent's review. It is on for the demo repo only, under `autofix.repos` in `config/triage.json`.
 >
-> The triage has run with a real Jenkins, GitHub, Claude model, Slack and Discord, on a small demo failure. Auto-fix has not run live yet. See [What is not tested yet](#what-is-not-tested-yet).
+> The whole flow, with auto-fix, has run with a real Jenkins, GitHub, Claude model, Slack and Discord, but only on a small demo failure. See [What is not tested yet](#what-is-not-tested-yet).
 
 **Contents:** [The layers](#the-layers) · [The steps at a glance](#the-steps-at-a-glance) · [Every step](#every-step) · [Setup](#setup) · [Try it without Jenkins](#try-it-without-jenkins) · [Try it with a throwaway Jenkins](#try-it-with-a-throwaway-jenkins) · [Changing things](#changing-things) · [Every file](#every-file) · [What is not tested yet](#what-is-not-tested-yet)
 
@@ -211,8 +211,10 @@ Two subagents run at the same time, both starting from the error in step 9.
 
 | Subagent | Question | Can use |
 | - | - | - |
-| **change-investigator** | Did a change since the last passing build cause this? | Jenkins builds and change sets; GitHub commits, PRs and files |
+| **change-investigator** | Did a recent PR or commit cause this? | Jenkins builds and change sets; GitHub commits, PRs and files |
 | **history-checker** | Has this happened before, and on the same commit? | Jenkins builds and their commits, log search, test and flaky results |
+
+change-investigator always lists the repo's 20 most recently updated PRs. It opens those merged since the last passing build, older ones that touch the failing code, and open ones that may already fix it. The message names the likely ones and the ones it ruled out, with the reason for each.
 
 - **Files:** `.claude/agents/change-investigator.md`, `.claude/agents/history-checker.md`
 
@@ -244,6 +246,8 @@ The harness treats the answer as untrusted. It is rejected if:
 - it doesn't match the format
 - it names a cause without evidence the agent really read
 - the audit log shows the agent never read Jenkins
+
+A PR that no tool returned is removed. If the audit log shows that the recent PRs were never listed, the message says they were not checked.
 
 Every excerpt is compared with what Jenkins and GitHub returned during the run. A line that none of them returned is removed, so the agent can't pass off its own words as evidence.
 
@@ -300,12 +304,26 @@ If it passes, a separate process with its own token creates a branch, one commit
 
 This is a new process with its own credentials. It checks the answer again, removes secrets and breaks mentions such as `@everyone`. Then it builds the same fields in the same order for each platform. There are four messages:
 
-| Message | When | What it says |
+| Message | When | What it adds |
 | - | - | - |
-| Build failed | There is no pull request | The cause, evidence, likely related PRs and next step |
-| Fix proposed | A pull request was just opened | What happened, why, how it is fixed, and the link |
-| Fix merged, or Fix needs a person | After the review | The review, and why it was not merged |
-| Triage failed | There is no usable diagnosis | The reason and the build link |
+| 🔴 Build failed | There is no pull request | Other recent PRs checked, evidence, and why there is no fix |
+| 🔵 Fix proposed | A pull request was just opened | Other recent PRs checked, and the fix with its changed lines |
+| 🟢 Fix merged, or 🟠 Fix needs a person | After the review | The fix, the review, and why it was not merged |
+| ⚪ Triage failed | There is no usable diagnosis | The reason |
+
+Every message has a large title and says what happened, why, what changed before it failed and what to do next. Each section has a color with the same meaning everywhere:
+
+| Color | Section | In Teams |
+| - | - | - |
+| Red | What happened, or why a fix was not merged | Red |
+| Orange | Why it failed | Yellow |
+| Blue | What changed before it failed | Blue |
+| Purple | Other recent PRs checked | Grey |
+| Green | What the fix changes | Green |
+| Grey | Evidence and review | Grey |
+| Yellow | Next step | No color |
+
+Discord and Slack show the color as a bar beside the section. Teams fills the whole section and picks the shades itself. Slack can only color attachments, which it calls a legacy feature, and it may hide long ones behind "Show more".
 
 If a message is too long, evidence is shortened first. The root cause and the build link are never cut.
 
@@ -603,9 +621,10 @@ Everything must be documented. `tests/test_docs.py` fails if a class, function, 
 
 - **Accuracy, beyond a first look.** On 2026-12-17 a real model got all 11 recorded failures right, including the prompt injection, at about $0.16 a run. Those cases are synthetic, case 04 was used to improve the instructions, and the recordings have since been made more realistic, so run them again and don't read it as 100%.
 - **Your failures.** Replace the 11 synthetic cases with 10 to 20 real ones.
-- **Auto-fix with a real model and a real GitHub.** The tests run the real Claude Code CLI with a scripted model and a fake GitHub. How often real fixes are right, and how often the reviewer catches a wrong one, is not known.
-- **More than a few live failures.** On 2026-12-17 the [throwaway Jenkins](#try-it-with-a-throwaway-jenkins) ran the demo twice, with the same small bug. Both triages named the right cause for about $0.30 each. The second also listed an older pull request that had already been undone, and the instructions now rule that out. Large logs, multibranch jobs and busy repos have not been tried.
-- **Teams delivery.** Slack and Discord have taken real messages. Teams cards match the documented limits but have not been posted yet.
+- **Auto-fix on more than one bug.** On 2026-12-17 it fixed the demo bug: the pull request was opened, approved and merged for about $0.25, and the next build passed. How often other fixes are right, and how often the reviewer catches a wrong one, is not known.
+- **More than a few live failures.** The [throwaway Jenkins](#try-it-with-a-throwaway-jenkins) has run the demo three times, with the same small bug. Each triage named the right cause for about $0.30. Large logs, multibranch jobs and busy repos have not been tried.
+- **The check of recent PRs with a real model.** The instructions for it are newer than the live runs and the scored evals.
+- **The colored messages on the real platforms, and Teams at all.** They match the documented limits. Slack and Discord have only taken the earlier, plainer version, and nothing has been posted to Teams yet.
 
 Two limits to know about:
 

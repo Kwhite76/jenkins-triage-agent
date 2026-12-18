@@ -13,7 +13,7 @@
         "-e", "GITHUB_PERSONAL_ACCESS_TOKEN",
         "-e", "GITHUB_HOST",
         "-e", "GITHUB_READ_ONLY=1",
-        "-e", "GITHUB_TOOLS=list_commits,get_commit,search_pull_requests,pull_request_read,get_file_contents",
+        "-e", "GITHUB_TOOLS=list_commits,get_commit,list_pull_requests,search_pull_requests,pull_request_read,get_file_contents",
         "${GITHUB_MCP_IMAGE}",
         "stdio", "--read-only"
       ],

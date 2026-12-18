@@ -18,7 +18,7 @@ from pathlib import Path
 
 from .context import ROOT, BadInput, Context, link_prefixes, load_config, make_context, triage_enabled
 from .dedupe import fingerprint, store
-from .evidence import confirm_evidence, load_seen
+from .evidence import confirm_evidence, confirm_pulls, load_seen
 from .redact import redact
 from .report import InvalidReport, check_format, load_schema, validate_report
 
@@ -257,6 +257,19 @@ def run_claude(command: list[str], env: dict, timeout: int) -> dict:
     return answer
 
 
+def used_tools(audit_log: Path) -> set[str]:
+    """Read which tools gave an answer during the run.
+
+    Args:
+        audit_log: the file the hooks wrote
+
+    Returns:
+        Tool names, without calls that failed or were denied.
+    """
+    entries = [json.loads(line) for line in audit_log.read_text("utf-8").splitlines()]
+    return {entry["tool"] for entry in entries if entry["event"] == "used"}
+
+
 def check_audit_log(audit_log: Path, server: str = "jenkins") -> None:
     """Prove that the hooks ran and the agent read what it had to.
 
@@ -272,11 +285,8 @@ def check_audit_log(audit_log: Path, server: str = "jenkins") -> None:
     """
     if not audit_log.exists():
         raise TriageFailed("no audit log was written, so the safety hooks may not have run")
-    for line in audit_log.read_text("utf-8").splitlines():
-        entry = json.loads(line)
-        if entry["event"] == "used" and entry["tool"].startswith(f"mcp__{server}__"):
-            return
-    raise TriageFailed(f"the agent never read anything from {server.capitalize()}")
+    if not any(tool.startswith(f"mcp__{server}__") for tool in used_tools(audit_log)):
+        raise TriageFailed(f"the agent never read anything from {server.capitalize()}")
 
 
 def ask_claude(
@@ -352,9 +362,12 @@ def triage(ctx: Context, config: dict, audit_log: Path, claude: str, mcp_config:
     try:
         report = read_output(answer)
         check_audit_log(audit_log)
+        # Proves that the repo's recent pull requests were really listed.
+        result["prs_checked"] = "mcp__github__list_pull_requests" in used_tools(audit_log)
         check_format(report)
         report, removed = confirm_evidence(report, seen)
         result["excerpt_lines_removed"] = removed
+        report = confirm_pulls(report, seen)
         report = validate_report(report, link_prefixes(config, ctx))
     except (TriageFailed, InvalidReport) as exc:
         return result | {"status": "failed", "reason": str(exc)}

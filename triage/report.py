@@ -107,7 +107,11 @@ def validate_report(report, prefixes: tuple[str, ...]) -> dict:
     clean["evidence"] = [
         e for e in clean["evidence"] if e["excerpt"].strip() and is_allowed_link(e["link"], prefixes)
     ]
-    clean["suspect_prs"] = [p for p in clean["suspect_prs"] if is_allowed_link(p["url"], prefixes)]
+    for key in ("suspect_prs", "other_prs"):
+        clean[key] = [pr for pr in clean[key] if is_allowed_link(pr["url"], prefixes)]
+    # A PR can't be both. The suspicion wins, because hiding one costs more.
+    suspects = {pr["number"] for pr in clean["suspect_prs"]}
+    clean["other_prs"] = [pr for pr in clean["other_prs"] if pr["number"] not in suspects]
     if clean["category"] != "unknown" and not clean["evidence"]:
         raise InvalidReport("a cause was given with no usable evidence")
     if clean["category"] == "unknown":
@@ -119,7 +123,7 @@ def validate_report(report, prefixes: tuple[str, ...]) -> dict:
     for item in clean["evidence"]:
         item["source"] = defang(item["source"], prefixes)
         item["excerpt"] = defang(item["excerpt"], prefixes)
-    for pr in clean["suspect_prs"]:
-        for key in ("title", "file", "reason"):
+    for pr in clean["suspect_prs"] + clean["other_prs"]:
+        for key in {"title", "file", "reason"} & pr.keys():
             pr[key] = defang(pr[key], prefixes)
     return clean

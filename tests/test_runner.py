@@ -52,7 +52,7 @@ call = {{"argv": sys.argv, "env": dict(os.environ), "cwd": os.getcwd()}}
 json.dump(call, open({str(tmp_path / "call.json")!r}, "w"))
 os.makedirs(os.environ["TRIAGE_SEEN_DIR"])
 with open(os.environ["TRIAGE_SEEN_DIR"] + "/1.txt", "w") as seen:
-    seen.write({REPORT["evidence"][0]["excerpt"]!r})
+    seen.write({REPORT["evidence"][0]["excerpt"] + " (#6) (#7)"!r})
 with open(os.environ["TRIAGE_AUDIT_LOG"], "a") as log:
     for entry in {list(audit)!r}:
         log.write(json.dumps(entry) + "\\n")
@@ -125,6 +125,13 @@ def test_success(fake_claude, go, report):
     assert result["report"] == report
     assert result["cost_usd"] == 0.12
     assert result["context"]["build_url"] == "https://jenkins.example/job/shop/job/api/42/"
+
+
+@pytest.mark.parametrize("event, checked", [("used", True), ("failed", False), ("denied", False)])
+def test_listing_the_pull_requests_is_proven(fake_claude, go, report, event, checked):
+    """Only a call that worked counts as having checked the repo's PRs."""
+    listing = {"event": event, "tool": "mcp__github__list_pull_requests"}
+    assert go(fake_claude(answer(report), audit=(USED_JENKINS, listing)))["prs_checked"] is checked
 
 
 def test_command_and_environment(fake_claude, go, report, tmp_path, monkeypatch):
@@ -311,6 +318,17 @@ def test_links_to_other_sites_are_removed(report):
     assert len(clean["evidence"]) == 1
     assert len(clean["suspect_prs"]) == 1
     assert clean["suggested_next_step"] == "Open hxxps://evil.example/fix or https://github.com/acme/shop"
+
+
+def test_a_pr_is_not_both_suspect_and_ruled_out(report):
+    """If the agent lists a PR twice, it stays a suspect. Links to other places go."""
+    report["other_prs"] += [
+        report["other_prs"][0] | {"number": 7},
+        report["other_prs"][0] | {"number": 5, "url": "https://evil.example/pull/5"},
+    ]
+    clean = validate_report(report, LINKS)
+    assert [pr["number"] for pr in clean["suspect_prs"]] == [7]
+    assert [pr["number"] for pr in clean["other_prs"]] == [6]
 
 
 def test_evidence_the_agent_never_read_is_rejected(fake_claude, go, report):

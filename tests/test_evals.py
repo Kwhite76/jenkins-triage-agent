@@ -71,6 +71,7 @@ def test_scoring_end_to_end(right, monkeypatch, capsys, tmp_path, jenkins_env):
                 confidence="high",
                 evidence=[{"source": "log", "link": url + "console", "excerpt": "FAILURE"}],
                 suspect_prs=[],
+                other_prs=[],
                 suggested_next_step="Free some space.",
             )
         ]

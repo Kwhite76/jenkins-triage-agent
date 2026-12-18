@@ -1,4 +1,4 @@
-"""Microsoft Teams Workflows webhook, Adaptive Card.
+"""Microsoft Teams Workflows webhook: an Adaptive Card with one colored box for each section.
 
 https://learn.microsoft.com/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook
 
@@ -10,10 +10,21 @@ The CodeBlock element is not used because it does not show on phones.
 from __future__ import annotations
 
 from ..base import BaseAdapter, Response
-from ..message import Code, Link, Section, Text
+from ..message import DOTS, Code, Link, Section, Text
 
 # Teams' limit for the whole request.
 MAX_BYTES = 28 * 1024
+# Teams picks the exact shades and has no orange or purple, so cause is yellow
+# and pull requests are grey. These styles also work on phones.
+STYLES = {
+    "problem": "attention",
+    "cause": "warning",
+    "change": "accent",
+    "pulls": "emphasis",
+    "proof": "emphasis",
+    "good": "good",
+    "next": "default",
+}
 
 
 def run(text: str, **style) -> dict:
@@ -30,6 +41,20 @@ def run(text: str, **style) -> dict:
     return {"type": "RichTextBlock", "spacing": "None", "inlines": [inline]}
 
 
+def code_style(line: str, diff: bool) -> dict:
+    """Pick the look of one log or diff line.
+
+    Args:
+        line: the line
+        diff: True if it is from a diff
+
+    Returns:
+        TextRun settings. Added lines are green and removed lines are red.
+    """
+    color = {"+": "Good", "-": "Attention"}.get(line[:1]) if diff else None
+    return {"fontType": "Monospace"} | ({"color": color} if color else {})
+
+
 class Adapter(BaseAdapter):
     """Formats and sends a Teams message with one Adaptive Card."""
 
@@ -42,17 +67,23 @@ class Adapter(BaseAdapter):
         Returns:
             The payload as a dict.
         """
-        body = []
-        for section in sections:
-            body.append({"type": "TextBlock", "text": f"**{section.label}**", "spacing": "Medium"})
+        head, *rest = sections
+        title = {"type": "TextBlock", "text": f"{DOTS[head.tone]} {head.label}", "wrap": True}
+        body = [title | {"size": "ExtraLarge", "weight": "Bolder"}, run(head.parts[0].value, weight="Bolder")]
+        for section in rest:
+            label = {"type": "TextBlock", "text": section.label, "size": "Large", "weight": "Bolder"}
+            items = [label]
             for part in section.parts:
                 if isinstance(part, Link):
                     link = f"[{part.label}]({part.url})"
-                    body.append({"type": "TextBlock", "text": link, "spacing": "None"})
+                    items.append({"type": "TextBlock", "text": link, "spacing": "Small"})
+                    items += [run(part.note)] if part.note else []
                 elif isinstance(part, Code):
-                    body += [run(line, fontType="Monospace") for line in part.value.splitlines()]
+                    items += [run(line, **code_style(line, part.diff)) for line in part.value.splitlines()]
                 elif isinstance(part, Text):
-                    body.append(run(part.value))
+                    items.append(run(part.value))
+            box = {"type": "Container", "style": STYLES[section.tone], "spacing": "Medium", "items": items}
+            body.append(box)
         build = sections[0].parts[1]
         card = {
             "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",

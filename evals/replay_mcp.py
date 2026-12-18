@@ -44,6 +44,7 @@ TOOLS = {
     "github": {
         "list_commits": {**REPO, "sha": STR, "path": STR, "perPage": INT},
         "get_commit": {**REPO, "sha": STR},
+        "list_pull_requests": {**REPO, "state": STR, "sort": STR, "direction": STR, "perPage": INT},
         "search_pull_requests": {"query": STR, **REPO},
         "pull_request_read": {**REPO, "method": STR, "pullNumber": INT},
         "get_file_contents": {**REPO, "path": STR, "ref": STR, "sha": STR},
@@ -201,6 +202,10 @@ class Replay:
             return [{"sha": sha, "message": c["message"]} for sha, c in case["commits"].items()]
         if name == "get_commit":
             return case["commits"][args["sha"]]
+        if name == "list_pull_requests":
+            # Like the real server: no diff here, so the agent has to open a PR to see one.
+            short = ("number", "title", "body", "state")
+            return [{key: pr[key] for key in short if key in pr} for pr in case["prs"].values()]
         if name == "search_pull_requests":
             return list(case["prs"].values())
         if name == "pull_request_read":

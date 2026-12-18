@@ -95,7 +95,9 @@ def read_result(path: Path, ctx: Context, config: dict) -> tuple[dict | None, st
             return None, str(result.get("reason", "unknown reason"))
         if result["context"]["build_url"] != ctx.build_url:
             return None, "the result belongs to another build"
-        return validate_report(result["report"], link_prefixes(config, ctx)), ""
+        report = validate_report(result["report"], link_prefixes(config, ctx))
+        # The harness sets this from the audit log. The agent has no say in it.
+        return report | {"prs_checked": result.get("prs_checked") is True}, ""
     except InvalidReport as exc:
         return None, str(exc)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -188,6 +190,9 @@ def main(argv: list[str] | None = None) -> int:
     if not report and not reason:
         print("triage was skipped, nothing to send")
         return 0
+    if args.outcome and not report:
+        lost = "The diagnosis can't be read any more. The pull request has it."
+        report = {"summary": lost, "root_cause": lost, "suspect_prs": [], "other_prs": []}
     secrets = known_secrets()
     fix = read_fix(args.fix, ctx, config)
     if args.outcome and fix.get("status") not in ("opened", "merged", "held"):
@@ -201,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
             Versions of the message, longest first.
         """
         if args.outcome:
-            return message.fix_finished(ctx, fix)
+            return message.fix_finished(ctx, redact_all(report, secrets), fix)
         if not report:
             return [message.failed(ctx, redact(reason, secrets))]
         clean = redact_all(report, secrets)

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from triage.evidence import confirm_evidence, confirm_line, load_seen, save_seen
+from triage.evidence import confirm_evidence, confirm_line, confirm_pulls, load_seen, save_seen
 
 # A tool answer as Claude Code passes it on: JSON packed inside text.
 ANSWER = [
@@ -66,3 +66,21 @@ def test_nothing_read_means_nothing_confirmed(tmp_path, report):
     """Without a record of what was read, no evidence counts."""
     clean, _ = confirm_evidence(report, load_seen(tmp_path / "missing"))
     assert clean["evidence"] == []
+
+
+@pytest.mark.parametrize(
+    "answer, kept",
+    [
+        ([{"type": "text", "text": json.dumps([{"number": 7, "title": "x"}])}], True),
+        ("see https://github.com/acme/shop/pull/7", True),
+        ("Simplify totals (#7)", True),
+        ("PR number 77, #71 and /pull/70", False),
+        ("build 7 failed", False),
+    ],
+)
+def test_invented_pull_requests_are_dropped(tmp_path, report, answer, kept):
+    """A PR that no tool returned can't be listed, as a suspect or as checked."""
+    report["other_prs"] = [report["other_prs"][0] | {"number": 7}]
+    save_seen(tmp_path, answer)
+    clean = confirm_pulls(report, load_seen(tmp_path))
+    assert bool(clean["suspect_prs"]) is kept and bool(clean["other_prs"]) is kept

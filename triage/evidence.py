@@ -117,3 +117,21 @@ def confirm_evidence(report: dict, seen: str) -> tuple[dict, int]:
         item["excerpt"] = "\n".join(kept)
     clean["evidence"] = [item for item in clean["evidence"] if item["excerpt"]]
     return clean, removed
+
+
+def confirm_pulls(report: dict, seen: str) -> dict:
+    """Keep only the pull requests that a tool really returned.
+
+    Args:
+        report: the agent's report, already in the right format
+        seen: the text from load_seen
+
+    Returns:
+        A cleaned copy.
+    """
+    clean = copy.deepcopy(report)
+    for key in ("suspect_prs", "other_prs"):
+        clean[key] = [
+            pr for pr in clean[key] if re.search(rf"(?:number\W{{1,4}}|/pull/|#){pr['number']}\b", seen)
+        ]
+    return clean

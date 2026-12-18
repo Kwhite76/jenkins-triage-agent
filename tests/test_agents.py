@@ -48,6 +48,13 @@ def test_claude_md_is_short():
     assert len((ROOT / "CLAUDE.md").read_text().splitlines()) < 200
 
 
+def test_recent_pull_requests_are_always_listed():
+    """The investigator lists the repo's recent PRs each time, with a tool that it has."""
+    text = (ROOT / ".claude" / "agents" / "change-investigator.md").read_text()
+    assert "**Always** list the repo's recent PRs with `list_pull_requests`" in text
+    assert "mcp__github__list_pull_requests" in ALLOWED["change-investigator"]
+
+
 def test_skill_names_every_agent():
     """The playbook mentions all four subagents and receives its arguments."""
     skill = (ROOT / ".claude" / "skills" / "triage-build" / "SKILL.md").read_text()

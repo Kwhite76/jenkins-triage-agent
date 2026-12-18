@@ -144,6 +144,8 @@ def test_full_triage(tmp_path, monkeypatch):
                 if agent in ("change-investigator", "history-checker"):
                     together.wait()  # Breaks unless both are running at once.
                 return [tool("mcp__jenkins__searchBuildLog", **BUILD, pattern="ERROR")]
+            if agent == "change-investigator" and done == 1:
+                return [tool("mcp__github__list_pull_requests", owner="acme", repo="shop", state="all")]
             return [text(f"{agent} finished")]
         if done == 0:
             prompts["main"] = json.dumps(request["messages"])
@@ -182,6 +184,7 @@ def test_full_triage(tmp_path, monkeypatch):
     # A subagent read the log line. The other line is the agent's own words.
     assert result["report"]["evidence"][0]["excerpt"] == "ERROR: boom"
     assert result["excerpt_lines_removed"] == 1
+    assert result["prs_checked"] is True
 
     # The same result file then makes a message for every platform.
     monkeypatch.setenv("JENKINS_URL", replay.base_url)

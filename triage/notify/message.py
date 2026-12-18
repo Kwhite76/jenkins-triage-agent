@@ -15,6 +15,22 @@ ZERO_WIDTH = "\u200b"
 CUT = " [shortened]"
 
 
+# What a section is about, and its color. Every platform uses the same meaning:
+# red is the problem, orange the cause, blue a change, purple pull requests,
+# grey proof, green good news and yellow what to do now.
+COLORS = {
+    "problem": "#D13438",
+    "cause": "#F7630C",
+    "change": "#0F6CBD",
+    "pulls": "#8764B8",
+    "proof": "#8A8886",
+    "good": "#107C10",
+    "next": "#FFB900",
+}
+# A dot in the title's color, because not every platform can color a title.
+DOTS = {"problem": "🔴", "cause": "🟠", "change": "🔵", "proof": "⚪", "good": "🟢"}
+
+
 @dataclass(frozen=True)
 class Text:
     """A line of prose."""
@@ -24,30 +40,45 @@ class Text:
 
 @dataclass(frozen=True)
 class Code:
-    """Log or diff lines, shown as is."""
+    """Log or diff lines, shown as is.
+
+    Attributes:
+        value: the lines
+        diff: True if they are from a diff, so that a platform may color them
+    """
 
     value: str
+    diff: bool = False
 
 
 @dataclass(frozen=True)
 class Link:
-    """`label` is always our own wording, never text from the agent."""
+    """A link, with text after it.
+
+    Attributes:
+        label: always our own wording, never text from the agent
+        url: where it goes
+        note: shown after the link, may come from the agent
+    """
 
     label: str
     url: str
+    note: str = ""
 
 
 @dataclass(frozen=True)
 class Section:
-    """One labelled field of the message.
+    """One labelled and colored part of the message. The first one is the title.
 
     Attributes:
-        label: the field name, always our own wording
+        label: the heading, always our own wording
         parts: the Text, Code and Link items under it, in order
+        tone: what it is about, a key of COLORS
     """
 
     label: str
     parts: tuple
+    tone: str
 
 
 def neutralize(text: str) -> str:
@@ -116,31 +147,85 @@ def excerpt(text: str, limit: int) -> str:
     return cut(kept, limit) if len(lines) <= 12 else cut(kept, limit).removesuffix(CUT) + CUT
 
 
-# Each step removes a little more until the message fits: first the evidence,
-# then the PR details, then the next step. Never the root cause or build link.
-# (evidence items, excerpt length, PRs, PR text length, next step length)
-SIZES = [
-    (3, 1000, 5, 500, 600),
-    (3, 500, 5, 500, 600),
-    (3, 200, 5, 500, 600),
-    (2, 120, 5, 500, 600),
-    (1, 120, 5, 500, 600),
-    (1, 0, 5, 300, 600),
-    (0, 0, 3, 200, 600),
-    (0, 0, 1, 80, 200),
-]
-
-
-def _build_link(ctx: Context) -> tuple:
-    """Make the job name and build link that start every message.
+def _title(ctx: Context, label: str, tone: str) -> Section:
+    """Make the title that starts every message, with the job name and build link.
 
     Args:
         ctx: the failed build
+        label: what happened, in two or three words
+        tone: a key of COLORS and DOTS
 
     Returns:
-        The two parts.
+        The section.
     """
-    return Text(f"{prose(ctx.job)} #{ctx.build}"), Link("Open build", safe_url(ctx.build_url))
+    name = Text(f"{prose(ctx.job)} #{ctx.build}")
+    return Section(label, (name, Link("Open build", safe_url(ctx.build_url))), tone)
+
+
+def _pull(pr: dict, note: str, length: int) -> Link:
+    """Make the line for one pull request.
+
+    Args:
+        pr: its number, title and url
+        note: what to say about it
+        length: longest text after the link
+
+    Returns:
+        The link, with the title and note after it.
+    """
+    text = f"{pr['title']}: {note}" if note else pr["title"]
+    return Link(f"PR #{pr['number']}", safe_url(pr["url"]), cut(prose(text), length))
+
+
+def _change_before(report: dict, count: int, length: int) -> Section:
+    """Show the changes that probably caused the failure.
+
+    Args:
+        report: the checked report
+        count: most pull requests to show
+        length: longest text for each
+
+    Returns:
+        The section.
+    """
+    found = [_pull(pr, f"{pr['reason']} ({pr['file']})", length) for pr in report["suspect_prs"][:count]]
+    none = Text("No change was found that explains this failure.")
+    return Section("What changed before it failed", tuple(found) or (none,), "change")
+
+
+def _recent_pulls(report: dict, count: int, length: int) -> Section:
+    """Show which other pull requests were looked at, and why they were ruled out.
+
+    Args:
+        report: the checked report, with prs_checked from the harness
+        count: most pull requests to show
+        length: longest text for each
+
+    Returns:
+        The section.
+    """
+    label = "Other recent PRs checked"
+    if not report.get("prs_checked"):
+        return Section(label, (Text("The repo's pull requests were not checked."),), "pulls")
+    others = report["other_prs"]
+    parts = [_pull(pr, pr["reason"], length) for pr in others[:count]]
+    if len(others) > count:
+        parts.append(Text(f"{len(others) - count} more were ruled out."))
+    return Section(label, tuple(parts) or (Text("No others needed a closer look."),), "pulls")
+
+
+# Each step removes a little more until the message fits: first the evidence,
+# then the PR details, then the next step. Never the root cause or build link.
+# (evidence items, excerpt length, PRs, PR text length, other PRs, next step length)
+SIZES = [
+    (3, 1000, 5, 600, 5, 600),
+    (3, 500, 5, 600, 5, 600),
+    (2, 200, 5, 600, 3, 600),
+    (1, 120, 5, 400, 3, 600),
+    (1, 0, 3, 300, 1, 600),
+    (0, 0, 2, 200, 0, 600),
+    (0, 0, 1, 80, 0, 200),
+]
 
 
 def failed(ctx: Context, reason: str) -> list[Section]:
@@ -154,9 +239,11 @@ def failed(ctx: Context, reason: str) -> list[Section]:
         The sections to show.
     """
     return [
-        Section("Triage failed", _build_link(ctx)),
-        Section("Reason", (Text(cut(prose(reason), 300)),)),
-        Section("Next step", (Text("Check the build log by hand."),)),
+        _title(ctx, "Triage failed", "proof"),
+        Section("What happened", (Text("The build failed, and its cause could not be found."),), "problem"),
+        Section("Why the triage failed", (Text(cut(prose(reason), 300)),), "cause"),
+        Section("What changed before it failed", (Text("Not known."),), "change"),
+        Section("Next step", (Text("Check the build log by hand."),), "next"),
     ]
 
 
@@ -171,7 +258,7 @@ def versions(ctx: Context, report: dict, no_fix: str = "") -> Iterator[list[Sect
     Yields:
         The sections of each version, following SIZES.
     """
-    for items, length, prs, pr_length, step_length in SIZES:
+    for items, length, prs, pr_length, others, step_length in SIZES:
         evidence = []
         for item in report["evidence"][:items]:
             evidence.append(Text(cut(prose(item["source"]), 150)))
@@ -181,44 +268,57 @@ def versions(ctx: Context, report: dict, no_fix: str = "") -> Iterator[list[Sect
         if not evidence:
             gone = "Too long to show here. See the build log." if report["evidence"] else "None."
             evidence = [Text(gone)]
-
-        suspects = []
-        for pr in report["suspect_prs"][:prs]:
-            suspects.append(Link(f"PR #{pr['number']}", safe_url(pr["url"])))
-            detail = f"{pr['title']} ({pr['file']}): {pr['reason']}"
-            suspects.append(Text(cut(prose(detail), pr_length)))
-
-        no_pull = [Section("Auto-fix", (Text(cut(prose(no_fix), step_length // 2)),))] if no_fix else []
+        fix = Section("Auto-fix", (Text(cut(prose(no_fix), step_length // 2)),), "change")
+        rating = Text(f"Category: {report['category']}. Confidence: {report['confidence']}.")
         yield [
-            Section("Build failed", _build_link(ctx)),
-            Section("Category", (Text(report["category"]),)),
-            Section("Confidence", (Text(report["confidence"]),)),
-            Section("Root cause", (Text(prose(report["root_cause"])),)),
-            Section("Top evidence", tuple(evidence)),
-            Section("Likely related PRs", tuple(suspects) or (Text("None found."),)),
-            *no_pull,
-            Section("Next step", (Text(cut(prose(report["suggested_next_step"]), step_length)),)),
+            _title(ctx, "Build failed", "problem"),
+            Section("What happened", (Text(cut(prose(report["summary"]), step_length)), rating), "problem"),
+            Section("Why it failed", (Text(prose(report["root_cause"])),), "cause"),
+            _change_before(report, prs, pr_length),
+            _recent_pulls(report, others, pr_length // 2),
+            Section("Evidence", tuple(evidence), "proof"),
+            *([fix] if no_fix else []),
+            Section("Next step", (Text(cut(prose(report["suggested_next_step"]), step_length)),), "next"),
         ]
 
 
 # How long the parts of an auto-fix message may be, longest first. The root
 # cause and the links are never cut.
-# (explanation or review length, summary length, files or concerns)
-FIX_SIZES = [(1000, 300, 8), (600, 300, 5), (300, 200, 3), (120, 100, 1), (60, 60, 0)]
+# (explanation or review length, summary length, diff length, files or concerns, other PRs)
+FIX_SIZES = [
+    (1000, 300, 1000, 8, 5),
+    (1000, 300, 400, 5, 3),
+    (600, 300, 200, 5, 1),
+    (300, 200, 0, 3, 0),
+    (120, 100, 0, 1, 0),
+    (60, 60, 0, 0, 0),
+]
 
 
-def _pull_link(fix: dict, length: int) -> tuple:
-    """Make the link to the pull request and its title.
+def _what_the_fix_changes(fix: dict, length: int, title: int, diff: int, count: int) -> Section:
+    """Show the pull request, what it changes and the changed lines.
 
     Args:
         fix: the checked contents of fix.json
-        length: longest title
+        length: longest explanation
+        title: longest title
+        diff: longest diff, or 0 to leave it out
+        count: most file names to show
 
     Returns:
-        The two parts.
+        The section.
     """
-    pull = fix["pull"]
-    return Link(f"PR #{pull['number']}", safe_url(pull["url"])), Text(cut(prose(fix["title"]), length))
+    files = [cut(prose(path), 100) for path in list(fix["files"])[:count]]
+    more = len(fix["files"]) - len(files)
+    if more and files:
+        files.append(f"{more} more")
+    changed = ", ".join(files) or f"{more} file{'s' if more != 1 else ''}"
+    parts = [_pull(fix["pull"] | {"title": fix["title"]}, "", title)]
+    parts += [Text(cut(prose(fix["explanation"]), length)), Text(f"Changed: {changed}")]
+    lines = [x for x in str(fix.get("diff", "")).split("\n") if not x.startswith(("--- a/", "+++ b/", "@@ "))]
+    if diff and any(lines):
+        parts.append(Code(excerpt("\n".join(lines), diff), diff=True))
+    return Section("What the fix changes", tuple(parts), "good")
 
 
 def fix_opened(ctx: Context, report: dict, fix: dict, auto_merge: bool) -> Iterator[list[Section]]:
@@ -234,32 +334,25 @@ def fix_opened(ctx: Context, report: dict, fix: dict, auto_merge: bool) -> Itera
         The sections of each version, following FIX_SIZES.
     """
     then = "If it approves, the fix is merged at once." if auto_merge else "Then a person can merge it."
-    for length, summary, count in FIX_SIZES:
-        files = [cut(prose(path), 100) for path in list(fix["files"])[:count]]
-        more = len(fix["files"]) - len(files)
-        changed = ", ".join([*files, *([f"{more} more"] if more and files else [])])
-        where = changed or f"{more} file{'s' if more != 1 else ''}"
-        suspects = [
-            Link(f"PR #{pr['number']}", safe_url(pr["url"])) for pr in report["suspect_prs"][: max(count, 1)]
-        ]
+    step = f"A second agent reviews it now. {then} No tests have run on it."
+    for length, summary, diff, count, others in FIX_SIZES:
         yield [
-            Section("Fix proposed", _build_link(ctx)),
-            Section("What happened", (Text(cut(prose(report["summary"]), summary)),)),
-            Section("Why it failed", (Text(prose(report["root_cause"])),)),
-            Section(
-                "How it is fixed", (Text(cut(prose(fix["explanation"]), length)), Text(f"Changes: {where}"))
-            ),
-            Section("Pull request", _pull_link(fix, summary)),
-            Section("Likely related PRs", tuple(suspects) or (Text("None found."),)),
-            Section("Next step", (Text(f"A second agent reviews it now. {then} No tests have run on it."),)),
+            _title(ctx, "Fix proposed", "change"),
+            Section("What happened", (Text(cut(prose(report["summary"]), summary)),), "problem"),
+            Section("Why it failed", (Text(prose(report["root_cause"])),), "cause"),
+            _change_before(report, max(count, 1), summary),
+            _recent_pulls(report, others, summary),
+            _what_the_fix_changes(fix, length, summary, diff, count),
+            Section("Next step", (Text(step),), "next"),
         ]
 
 
-def fix_finished(ctx: Context, fix: dict) -> Iterator[list[Section]]:
+def fix_finished(ctx: Context, report: dict, fix: dict) -> Iterator[list[Section]]:
     """Make the message for the end of an auto-fix: merged, or waiting for a person.
 
     Args:
         ctx: the failed build
+        report: the checked report
         fix: the checked contents of fix.json
 
     Yields:
@@ -271,13 +364,19 @@ def fix_finished(ctx: Context, fix: dict) -> Iterator[list[Section]]:
         step = f"No tests ran before the merge. Check the next build of {fix['base']}."
     else:
         step = "Look at the pull request, then merge or close it."
-    for length, reason, count in FIX_SIZES:
+    for length, summary, diff, count, _ in FIX_SIZES:
         concerns = [Text(cut(prose(f"Note: {text}"), 300)) for text in review["concerns"][:count]]
-        why = [] if merged else [Section("Reason", (Text(cut(prose(fix["reason"]), reason)),))]
+        held = Section(
+            "Why it was not merged", (Text(cut(prose(fix.get("reason", "")), summary)),), "problem"
+        )
+        verdict = (Text(cut(prose(review["summary"]), length)), *concerns)
         yield [
-            Section("Fix merged" if merged else "Fix needs a person", _build_link(ctx)),
-            Section("Pull request", _pull_link(fix, reason)),
-            *why,
-            Section("Review", (Text(cut(prose(review["summary"]), length)), *concerns)),
-            Section("Next step", (Text(prose(step)),)),
+            _title(ctx, "Fix merged" if merged else "Fix needs a person", "good" if merged else "cause"),
+            Section("What happened", (Text(cut(prose(report["summary"]), summary)),), "problem"),
+            Section("Why it failed", (Text(prose(report["root_cause"])),), "cause"),
+            _change_before(report, max(count, 1), summary),
+            _what_the_fix_changes(fix, length, summary, diff, count),
+            *([] if merged else [held]),
+            Section("Review", verdict, "proof"),
+            Section("Next step", (Text(prose(step)),), "next"),
         ]
