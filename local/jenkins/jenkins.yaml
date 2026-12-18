@@ -47,6 +47,9 @@ jenkins:
           # Runs GitHub's server as a program, not in Docker.
           - key: TRIAGE_MCP_CONFIG
             value: local/jenkins/mcp.json
+          # The platforms that were picked during setup.
+          - key: TRIAGE_TARGETS
+            value: "${TARGETS}"
 
 credentials:
   system:
@@ -69,6 +72,10 @@ credentials:
               scope: GLOBAL
               id: triage-teams-webhook
               secret: "${TEAMS_WEBHOOK}"
+          - string:
+              scope: GLOBAL
+              id: triage-slack-webhook
+              secret: "${SLACK_WEBHOOK}"
           - string:
               scope: GLOBAL
               id: triage-discord-webhook

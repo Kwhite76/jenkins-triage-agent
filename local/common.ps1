@@ -86,17 +86,12 @@ function Read-ClipboardSecret {
         How to describe the secret, such as "a token that starts with sk-ant-oat".
     .PARAMETER MinLength
         Shortest length that can be complete.
-    .PARAMETER Optional
-        Let the user type skip.
     .OUTPUTS
-        The secret, or empty text if it was skipped. The script stops after three failed tries.
+        The secret. The script stops after three failed tries.
     #>
-    param([string]$Pattern, [string]$Looks, [int]$MinLength = 1, [switch]$Optional)
-    $prompt = 'Copy it now. Then press Enter here, without pasting'
-    if ($Optional) { $prompt = "$prompt (or type skip)" }
+    param([string]$Pattern, [string]$Looks, [int]$MinLength = 1)
     foreach ($try in 1..3) {
-        $answer = "$(Read-Host -Prompt $prompt)".Trim()
-        if ($Optional -and $answer -eq 'skip') { return '' }
+        $null = Read-Host -Prompt 'Copy it now. Then press Enter here, without pasting'
         $text = "$(Get-Clipboard -Raw)" -replace '\s', ''
         if ($text -notmatch $Pattern) {
             Write-Host "The clipboard does not hold just $Looks. Copy only that." -ForegroundColor Yellow

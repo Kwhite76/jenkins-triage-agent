@@ -15,6 +15,7 @@
  *   TRIAGE_ENABLED      false stops all triage
  *   TRIAGE_AGENT_LABEL  node label, default triage
  *   TRIAGE_CLAUDE_AUTH  ANTHROPIC_API_KEY (default) or CLAUDE_CODE_OAUTH_TOKEN
+ *   TRIAGE_TARGETS      only to use fewer platforms, such as slack-ci,discord-ci
  *   TRIAGE_STATE_DIR    folder for the dedupe file, default ~/.jenkins-triage
  *   GITHUB_HOST         only for GitHub Enterprise Server
  */

@@ -15,7 +15,7 @@ Changes made while building:
 - **history-checker and verifier can read a build's commit.** The first evals showed that they could not prove a test flaky without it.
 - **Excerpts are checked by code.** A real model sometimes added line numbers or wrote its own summary as an excerpt, so `triage/evidence.py` compares each line with what the tools returned.
 - **`local/jenkins/` was added**, to prove the whole flow with a real Jenkins, because there was none to test against.
-- **Teams and Discord are on by default.** Slack is built and can be added to `default`.
+- **All three platforms are on by default.** `TRIAGE_TARGETS` can limit one Jenkins to some of them, and the local setup asks which to use.
 - **Everything is documented, and `tests/test_docs.py` enforces it.** The README labels every step by layer.
 
 The rest of this file is the plan as approved.

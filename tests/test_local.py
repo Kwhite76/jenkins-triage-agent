@@ -43,6 +43,13 @@ def test_every_credential_the_job_needs_exists():
     assert needed <= credential_ids()
 
 
+def test_the_script_offers_every_platform():
+    """Setup asks about each platform in the settings, and saves the one secret Jenkins expects."""
+    secrets = {n for n in re.findall(r"Request-Channel -Name '(\w+)'", SCRIPT)}
+    kinds = {target["type"] for target in load_config()["notify"]["targets"].values()}
+    assert secrets == {f"{kind.upper()}_WEBHOOK" for kind in kinds}
+
+
 def test_the_readers_account_can_only_read():
     """The agent's Jenkins user has exactly the three read permissions."""
     entries = CASC["jenkins"]["authorizationStrategy"]["globalMatrix"]["entries"]
@@ -56,7 +63,7 @@ def test_every_value_in_the_settings_is_provided():
     wanted = set(
         re.findall(r"\$\{(\w+)\}", re.sub(r"(?m)^\s*#.*$", "", (FOLDER / "jenkins.yaml").read_text()))
     )
-    saved = set(re.findall(r"Save-Secret '(\w+)'", SCRIPT))
+    saved = set(re.findall(r"(?:Save-Secret|-Name) '(\w+)'", SCRIPT))
     saved |= {
         n
         for group in re.findall(r"foreach \(\$name in ('[A-Z_', ]+)\)", SCRIPT)
@@ -187,14 +194,13 @@ def play(tmp_path, capsys):
         The function go(expect, result, triage).
     """
 
-    def go(expect, result, triage=None, *extra):
+    def go(expect, result, triage=None):
         """Run one half of the demo.
 
         Args:
             expect: the --expect option
             result: how the demo build really ends
             triage: see FakeJenkins
-            extra: more command line options
 
         Returns:
             (exit code, standard output, standard error).
@@ -203,7 +209,7 @@ def play(tmp_path, capsys):
         (tmp_path / "token").write_text("11abc\n")
         argv = ["--expect", expect, "--jenkins", fake.url, "--pause", "0.01"]
         argv += ["--token-file", str(tmp_path / "token"), "--logs", str(tmp_path / "logs")]
-        code = demo.main([*argv, *extra])
+        code = demo.main(argv)
         fake.httpd.shutdown()
         return (code, *capsys.readouterr())
 
@@ -251,15 +257,6 @@ def test_problems_are_explained(play, report, triage, problem):
         triage = (*triage[:2], {"status": "ok", "report": report})
     code, _, err = play("FAILURE", "FAILURE", triage)
     assert code == 1 and problem in err
-
-
-def test_a_skipped_platform_is_fine(play, report):
-    """If one platform was skipped on purpose, the other one is enough, but none is not."""
-    saved = {"status": "ok", "report": report}
-    one = ("UNSTABLE", "teams-ci: FAILED, no webhook\ndiscord-ci: accepted on attempt 1", saved)
-    none = ("UNSTABLE", "teams-ci: FAILED, no webhook\ndiscord-ci: FAILED, HTTP 401", saved)
-    assert play("FAILURE", "FAILURE", one, "--allow-unsent")[0] == 0
-    assert play("FAILURE", "FAILURE", none, "--allow-unsent")[0] == 1
 
 
 def test_jenkins_down(tmp_path, capsys):

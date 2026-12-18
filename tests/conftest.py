@@ -12,6 +12,7 @@ SECRET_VARS = (
     "CLAUDE_CODE_OAUTH_TOKEN",
     "GITHUB_PERSONAL_ACCESS_TOKEN",
     "TRIAGE_ENABLED",
+    "TRIAGE_TARGETS",
 )
 
 # A valid report that tests copy and change.

@@ -24,6 +24,9 @@ from .base import BaseAdapter, SendFailed
 def targets_for(job: str, config: dict) -> dict[str, dict]:
     """Pick the targets for a job: the first matching route, or the default.
 
+    If TRIAGE_TARGETS is set, only the targets it names are used. That lets one
+    Jenkins use fewer platforms without changing the settings file.
+
     Args:
         job: full job name
         config: the settings from load_config
@@ -36,7 +39,8 @@ def targets_for(job: str, config: dict) -> dict[str, dict]:
         (r["targets"] for r in notify.get("routes", []) if fnmatchcase(job, r["jobs"])),
         notify["default"],
     )
-    return {name: notify["targets"][name] for name in names}
+    only = {name.strip() for name in os.environ.get("TRIAGE_TARGETS", "").split(",") if name.strip()}
+    return {name: notify["targets"][name] for name in names if not only or name in only}
 
 
 def load_adapter(kind: str) -> BaseAdapter:
@@ -122,6 +126,9 @@ def main(argv: list[str] | None = None) -> int:
 
     config = load_config(args.config)
     targets = targets_for(args.job, config)
+    if not targets:
+        print("no target is left for this job, check TRIAGE_TARGETS and the routes", file=sys.stderr)
+        return 1
     if args.list_targets:
         for name, target in targets.items():
             print(name, target["credential_id"], webhook_variable(name))

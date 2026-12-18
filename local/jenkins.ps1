@@ -10,7 +10,7 @@
 
       1. Check Docker, GitHub and that your changes are committed.
       2. Create a small private demo repo on your GitHub account, once.
-      3. Ask for the GitHub token and the webhooks, once.
+      3. Ask for the GitHub token and which of Slack, Discord and Teams to use, once.
       4. Build and start Jenkins at http://127.0.0.1:8090, on this PC only.
       5. Run the demo: a good build, then a pull request with a bug, which is
          merged, fails the build and starts a triage. This uses your Claude
@@ -22,8 +22,11 @@
 .PARAMETER NoDemo
     Stop after step 4.
 
+.PARAMETER NewChannels
+    Pick the platforms and enter their webhooks again.
+
 .PARAMETER NewSecrets
-    Ask for the GitHub token and the webhooks again.
+    The same, and ask for the GitHub token again too.
 
 .PARAMETER Stop
     Stop Jenkins and keep its data.
@@ -36,6 +39,7 @@
 #>
 param(
     [switch]$NoDemo,
+    [switch]$NewChannels,
     [switch]$NewSecrets,
     [switch]$Stop,
     [switch]$Reset
@@ -175,10 +179,50 @@ function Publish-DemoBug {
     git -C $DemoDir pull --quiet --ff-only
 }
 
+function Request-Channel {
+    <#
+    .SYNOPSIS
+        Ask if a platform should be used and, if so, for its webhook.
+    .DESCRIPTION
+        An empty file means the answer was no. The answer is kept for next time.
+    .PARAMETER Name
+        File name of its secret.
+    .PARAMETER Title
+        The platform's name.
+    .PARAMETER Help
+        How to make the webhook, one line each.
+    .PARAMETER Pattern
+        A regular expression that the webhook must match.
+    #>
+    param([string]$Name, [string]$Title, [string[]]$Help, [string]$Pattern)
+    if ((Test-Secret $Name) -and -not ($NewSecrets -or $NewChannels)) { return }
+    Write-Host ''
+    if ("$(Read-Host -Prompt "Send messages to ${Title}? (y/n)")".Trim() -notmatch '^(y|yes)$') {
+        Save-Secret $Name ''
+        return
+    }
+    $Help | ForEach-Object { Write-Host "  $_" }
+    Save-Secret $Name (Read-ClipboardSecret -Pattern $Pattern -Looks "a $Title webhook URL")
+}
+
+function Get-ChosenTargets {
+    <#
+    .SYNOPSIS
+        List the targets in config\triage.json whose platform was picked.
+    .OUTPUTS
+        Names such as slack-ci and discord-ci.
+    #>
+    foreach ($target in $settings.notify.default) {
+        $type = $settings.notify.targets.$target.type
+        $file = Join-Path $Secrets ($type.ToUpper() + '_WEBHOOK')
+        if ((Test-Path $file) -and (Get-Item $file).Length -gt 0) { $target }
+    }
+}
+
 function Request-Secrets {
     <#
     .SYNOPSIS
-        Ask for the GitHub token and the two webhooks, and save them.
+        Ask for the GitHub token, which platforms to use and their webhooks, and save them.
     .PARAMETER FullName
         owner/name of the demo repo.
     #>
@@ -192,20 +236,19 @@ function Request-Secrets {
         Write-Host '  4. Press Generate token and copy it.'
         Save-Secret 'GITHUB_TOKEN' (Read-ClipboardSecret -Pattern '^github_pat_\w+$' -Looks 'a token that starts with github_pat_' -MinLength 80)
     }
-    if ($NewSecrets -or -not (Test-Secret 'DISCORD_WEBHOOK')) {
-        Write-Host ''
-        Write-Host 'DISCORD: make a webhook for a test channel.' -ForegroundColor Cyan
-        Write-Host '  Channel settings, Integrations, Webhooks, New Webhook, Copy Webhook URL.'
-        Save-Secret 'DISCORD_WEBHOOK' (Read-ClipboardSecret -Optional -Pattern '^https://(\w+\.)?discord(app)?\.com/api/webhooks/\d+/[\w-]+$' -Looks 'a Discord webhook URL')
-    }
-    if ($NewSecrets -or -not (Test-Secret 'TEAMS_WEBHOOK')) {
-        Write-Host ''
-        Write-Host 'TEAMS: make a webhook for a test channel.' -ForegroundColor Cyan
-        Write-Host '  The ... next to the channel, Workflows, then the template that posts to a'
-        Write-Host '  channel when a webhook request is received. Copy the URL it gives you.'
-        Write-Host '  This needs a work or school Teams account. Type skip if you have none.'
-        Save-Secret 'TEAMS_WEBHOOK' (Read-ClipboardSecret -Optional -Pattern '^https://[\w.-]+(:\d+)?/\S*workflows/\S+$' -Looks 'a Teams Workflows URL')
-    }
+    Request-Channel -Name 'SLACK_WEBHOOK' -Title 'Slack' -Pattern '^https://hooks\.slack\.com/services/\w+/\w+/\w+$' -Help @(
+        '1. Open https://api.slack.com/apps and press Create New App. Pick your workspace.',
+        '2. Incoming Webhooks: switch on Activate Incoming Webhooks.',
+        '3. Add New Webhook to Workspace, pick a test channel, then copy the Webhook URL.')
+    Request-Channel -Name 'DISCORD_WEBHOOK' -Title 'Discord' -Pattern '^https://(\w+\.)?discord(app)?\.com/api/webhooks/\d+/[\w-]+$' -Help @(
+        'Test channel settings, Integrations, Webhooks, New Webhook, Copy Webhook URL.')
+    Request-Channel -Name 'TEAMS_WEBHOOK' -Title 'Teams (needs a work or school account)' -Pattern '^https://[\w.-]+(:\d+)?/\S*workflows/\S+$' -Help @(
+        'The ... next to a test channel, Workflows, then the template that posts to a',
+        'channel when a webhook request is received. Copy the URL it gives you.')
+    $chosen = @(Get-ChosenTargets)
+    if ($chosen.Count -eq 0) { Stop-Setup 'No platform was picked. Run this script again with -NewChannels and pick at least one.' }
+    Save-Secret 'TARGETS' ($chosen -join ',')
+    Write-Host "Messages go to: $($chosen -join ', '). To change this, use -NewChannels."
 }
 
 function Save-GeneratedSecrets {
@@ -260,12 +303,7 @@ function Invoke-Demo {
         How the demo build should end: SUCCESS or FAILURE.
     #>
     param([string]$Expect)
-    $options = @('--expect', $Expect)
-    # A platform that was skipped has an empty webhook, and can't count as a problem.
-    foreach ($name in 'TEAMS_WEBHOOK', 'DISCORD_WEBHOOK') {
-        if ((Get-Item (Join-Path $Secrets $name)).Length -eq 0) { $options += '--allow-unsent' }
-    }
-    docker run --rm --init --network container:triage-jenkins --mount "type=bind,source=$Repo,target=/repo" --mount "type=bind,source=$Secrets,target=/run/secrets,readonly" $Image python -m local.jenkins.demo @options
+    docker run --rm --init --network container:triage-jenkins --mount "type=bind,source=$Repo,target=/repo" --mount "type=bind,source=$Secrets,target=/run/secrets,readonly" $Image python -m local.jenkins.demo --expect $Expect
     if ($LASTEXITCODE -ne 0) {
         Save-ContainerLogs
         Stop-Setup "The demo did not go as planned. The line with PROBLEM says why. Logs are in $Logs"

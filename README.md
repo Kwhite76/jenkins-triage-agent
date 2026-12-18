@@ -3,7 +3,7 @@
 When a Jenkins job fails, this agent finds the likely cause and reports it to Teams, Slack or Discord. It diagnoses only: it never edits code, pushes, reruns jobs or changes Jenkins.
 
 > [!WARNING]
-> Tried with a real Claude model on recorded failures. The full run with a live Jenkins and GitHub is set up but not proven yet. See [What is not tested yet](#what-is-not-tested-yet).
+> The whole flow has run once with a real Jenkins, GitHub, Claude model and Discord, on a small demo failure. It has not been used on a real team's failures. See [What is not tested yet](#what-is-not-tested-yet).
 
 **Contents:** [The layers](#the-layers) · [The steps at a glance](#the-steps-at-a-glance) · [Every step](#every-step) · [Setup](#setup) · [Try it without Jenkins](#try-it-without-jenkins) · [Try it with a throwaway Jenkins](#try-it-with-a-throwaway-jenkins) · [Changing things](#changing-things) · [Every file](#every-file) · [What is not tested yet](#what-is-not-tested-yet)
 
@@ -298,7 +298,7 @@ Do these in order. Each one says which layer it sets up.
 | `triage-jenkins-reader` | Username with password | The read-only user and its API token | 🟦 Harness, 🟩 MCP |
 | `triage-github-reader` | Secret text | The read-only GitHub token | 🟩 MCP |
 | `triage-claude` | Secret text | Claude API key or subscription token | 🟪 Agent |
-| `triage-teams-webhook` | Secret text | Teams Workflows webhook URL | 🟨 Notifier |
+| `triage-teams-webhook` | Secret text | Teams Workflows webhook URL. Needs a work or school account | 🟨 Notifier |
 | `triage-slack-webhook` | Secret text | Slack incoming webhook URL | 🟨 Notifier |
 | `triage-discord-webhook` | Secret text | Discord webhook URL | 🟨 Notifier |
 
@@ -316,6 +316,7 @@ Do these in order. Each one says which layer it sets up.
 | `TRIAGE_CLAUDE_AUTH` | `CLAUDE_CODE_OAUTH_TOKEN` if you use a subscription. Default `ANTHROPIC_API_KEY` |
 | `TRIAGE_JOB_PATH` | Only if the triage job is not called `jenkins-triage` |
 | `TRIAGE_AGENT_LABEL` | Only if the node label is not `triage` |
+| `TRIAGE_TARGETS` | Only to use fewer platforms on this Jenkins, such as `slack-ci,discord-ci`. Without it, every target in `config/triage.json` is used |
 | `TRIAGE_MCP_CONFIG` | Only to use another MCP file than `config/mcp.json` |
 | `TRIAGE_STATE_DIR` | Only to move the dedupe file from `~/.jenkins-triage` |
 | `GITHUB_HOST` | Only for GitHub Enterprise Server. Also change `github_url` in `config/triage.json` |
@@ -409,14 +410,15 @@ powershell -ExecutionPolicy Bypass -File local\jenkins.ps1
 | - | - |
 | 1 | Checks Docker, the GitHub CLI and your commits |
 | 2 | Creates a small private repo, `jenkins-triage-demo`, on your GitHub account |
-| 3 | Asks for a read-only GitHub token and your Discord and Teams webhooks |
+| 3 | Asks for a read-only GitHub token, then which of Slack, Discord and Teams you want, in any mix |
 | 4 | Starts Jenkins at `http://127.0.0.1:8090`, for this PC only |
 | 5 | Builds the good version, merges a pull request with a bug, and waits for the triage. Uses Claude |
 
 | Add this | To |
 | - | - |
 | `-NoDemo` | Start Jenkins without running the demo |
-| `-NewSecrets` | Replace the GitHub token and the webhooks |
+| `-NewChannels` | Pick the platforms and enter their webhooks again |
+| `-NewSecrets` | The same, and replace the GitHub token too |
 | `-Stop` | Stop it and keep its data |
 | `-Reset` | Delete it. Your secrets and the demo repo stay |
 
@@ -488,8 +490,8 @@ Everything must be documented. `tests/test_docs.py` fails if a class, function, 
 
 - **Accuracy, beyond a first look.** On 2026-12-17 a real model got all 11 recorded failures right, including the prompt injection, at about $0.16 a run. Those cases are synthetic, case 04 was used to improve the instructions, and the recordings have since been made more realistic, so run them again and don't read it as 100%.
 - **Your failures.** Replace the 11 synthetic cases with 10 to 20 real ones.
-- **A real Jenkins and GitHub.** The [throwaway Jenkins](#try-it-with-a-throwaway-jenkins) is there to prove this.
-- **How the messages look.** They match the documented limits but were not posted to Teams, Slack or Discord.
+- **More than one live failure.** On 2026-12-17 the [throwaway Jenkins](#try-it-with-a-throwaway-jenkins) ran the demo once. The build failed, the triage named the right PR and cause for about $0.30, and Discord took the message. Large logs, multibranch jobs and busy repos have not been tried.
+- **Slack and Teams delivery.** Their messages match the documented limits but have not been posted yet.
 
 Two limits to know about:
 

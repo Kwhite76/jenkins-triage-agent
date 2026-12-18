@@ -23,7 +23,7 @@ The main settings. Read by the harness and the notifier.
 | `notify.targets.<name>` | One channel |
 | `notify.targets.<name>.type` | The platform: a file name in `triage/notify/adapters` |
 | `notify.targets.<name>.credential_id` | The Jenkins credential that holds the webhook |
-| `notify.default` | Targets for jobs that no route matches |
+| `notify.default` | Targets for jobs that no route matches. One Jenkins can use fewer with the `TRIAGE_TARGETS` variable |
 | `notify.routes` | Optional rules, checked in order. The first match wins |
 
 A route looks like this. `*` matches anything, including slashes:

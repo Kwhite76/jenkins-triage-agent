@@ -195,9 +195,7 @@ def find_triage(jenkins: Jenkins, failed_build: int) -> dict | None:
     return None
 
 
-def show_triage(
-    jenkins: Jenkins, failed_build: int, folder: Path, pause: float = 3, allow_unsent: bool = False
-) -> None:
+def show_triage(jenkins: Jenkins, failed_build: int, folder: Path, pause: float = 3) -> None:
     """Wait for the triage, then print its answer and where it was sent.
 
     Args:
@@ -205,7 +203,6 @@ def show_triage(
         failed_build: number of the failed demo build
         folder: where to save the log and the result
         pause: seconds between checks
-        allow_unsent: True if a platform was skipped on purpose, so one message is enough
 
     Raises:
         DemoFailed: if the triage gave no report, or not every platform took the message
@@ -229,8 +226,6 @@ def show_triage(
     print(f"Cost         ${result.get('cost_usd') or 0:.2f} (Claude Code's estimate)\n")
     sent = [line for line in log.splitlines() if ": accepted on attempt" in line or ": FAILED, " in line]
     print("\n".join(sent) or "No message was sent")
-    if allow_unsent and any(": accepted on attempt" in line for line in sent):
-        return
     if build["result"] != "SUCCESS":
         raise DemoFailed(f"the answer is good, but the job was {build['result']}. Its log is in {folder}")
 
@@ -252,9 +247,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--jenkins", default=JENKINS)
     parser.add_argument("--token-file", type=Path, default=Path("/run/secrets/ADMIN_API_TOKEN"))
     parser.add_argument("--logs", type=Path, default=Path("out/jenkins-local"))
-    parser.add_argument(
-        "--allow-unsent", action="store_true", help="one platform taking the message is enough"
-    )
     parser.add_argument("--pause", type=float, default=3, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     jenkins = Jenkins(args.jenkins, args.token_file.read_text("utf-8").strip())
@@ -265,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         if result != args.expect:
             raise DemoFailed(f"the demo build should end as {args.expect}. Its log is in {args.logs}")
         if args.expect == "FAILURE":
-            show_triage(jenkins, number, args.logs, args.pause, args.allow_unsent)
+            show_triage(jenkins, number, args.logs, args.pause)
     except DemoFailed as exc:
         print(f"PROBLEM: {exc}", file=sys.stderr)
         return 1

@@ -537,6 +537,17 @@ def test_routing():
     assert list(cli.targets_for("shop/dev", config)) == ["a"]
 
 
+def test_one_jenkins_can_use_fewer_platforms(notify, report, monkeypatch, capsys):
+    """TRIAGE_TARGETS limits the targets, and leaving none is an error, not silence."""
+    monkeypatch.setenv("TRIAGE_TARGETS", "slack-ci, discord-ci")
+    code, sent = notify(ok(report))
+    assert code == 0
+    assert {url.split("//")[1].split(".")[0] for url, _ in sent} == {"slack", "discord"}
+    monkeypatch.setenv("TRIAGE_TARGETS", "nowhere")
+    assert notify(ok(report))[0] == 1
+    assert "no target is left" in capsys.readouterr().err
+
+
 def test_shipped_config_is_consistent():
     """config/triage.json names only targets and adapters that exist."""
     notify = load_config()["notify"]
