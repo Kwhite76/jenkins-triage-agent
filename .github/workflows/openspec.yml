@@ -1,0 +1,47 @@
+# Layer: Evals and tests. Checks that every change comes with an OpenSpec plan.
+#
+# It runs after each push and for each pull request, also one from a fork, and
+# needs no secret. It uses pull_request and never pull_request_target, so code
+# from a fork gets no secret and no right to write. The same check runs on your
+# computer before a push, see docs/DEVELOPMENT.md. A direct push that skipped
+# that check is marked as failed here, but main still accepts it, because a
+# required check would also stop the commit that saves the agent's scores.
+name: Plans
+
+on:
+  push:
+    # Not for tags, because a tag has no start commit.
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+# The code under check gets no right to change anything.
+permissions:
+  contents: read
+
+# No concurrency setting, unlike tests.yml: a newer push must never cancel the check of an older
+# one. Each run covers only the commits of its own push, so a cancelled run would be a push that
+# nobody checked.
+
+jobs:
+  plans:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Pinned to a commit, because a tag can be moved.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The check needs the history to see which commits are new.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that the commits come with a plan
+        env:
+          # A pull request has its own start and end. A push has the commit before it.
+          START: ${{ github.event.pull_request.base.sha || github.event.before }}
+          END: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node .github/scripts/check-plan.mjs "$START" "$END"
+      # The version that docs/DEVELOPMENT.md names. It runs in a container with Node.js 22.
+      - name: Validate every spec and unfinished change
+        run: >-
+          docker run --rm --env OPENSPEC_TELEMETRY=0 --mount "type=bind,source=$PWD,target=/repo,readonly"
+          --workdir /repo node:22-bookworm-slim npx --yes @fission-ai/openspec@2.4.1 validate --all --strict

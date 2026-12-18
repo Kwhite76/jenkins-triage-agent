@@ -152,11 +152,11 @@ def test_groovy_is_documented(path):
 
 def test_javascript_is_documented():
     """Each JavaScript file and function says what it does, takes and returns."""
-    for path in (ROOT / ".claude" / "hooks").glob("*.mjs"):
+    for path in [*(ROOT / ".claude" / "hooks").glob("*.mjs"), *(ROOT / ".github" / "scripts").glob("*.mjs")]:
         text = path.read_text()
         assert text.startswith("/**"), f"{path.name} has no description"
-        for name, params in re.findall(r"^function (\w+)\(([^)]*)\)", text, re.MULTILINE):
-            doc = re.search(rf"/\*\*((?:(?!\*/).)*)\*/\nfunction {name}\(", text, re.DOTALL)
+        for name, params in re.findall(r"^(?:export )?function (\w+)\(([^)]*)\)", text, re.MULTILINE):
+            doc = re.search(rf"/\*\*((?:(?!\*/).)*)\*/\n(?:export )?function {name}\(", text, re.DOTALL)
             assert doc and "@returns" in doc.group(1), f"{name} has no JSDoc"
             for param in filter(None, params.split(", ")):
                 assert re.search(rf"@param \S+ {param} ", doc.group(1)), f"{name}: {param} is not described"
@@ -169,6 +169,26 @@ def test_the_automatic_test_run_is_locked_down():
     assert "permissions:\n  contents: read\n" in text and "secrets." not in text
     uses = re.findall(r"uses: (\S+)", text)
     assert uses and all(re.fullmatch(r"[\w/-]+@[0-9a-f]{40}", action) for action in uses)
+
+
+def test_the_plan_check_is_locked_down():
+    """It reads the code of pull requests, so it can't write, has no secret and is never given a title."""
+    path = ROOT / ".github" / "workflows" / "openspec.yml"
+    text = path.read_text()
+    assert "# Layer:" in text.splitlines()[0]
+    flow = yaml.safe_load(text)
+    # YAML reads the key "on" as True.
+    assert {"push", "pull_request"} <= set(flow[True]) and "pull_request_target" not in flow[True]
+    assert flow[True]["push"] == {"branches": ["**"]}, "tags have no start commit"
+    assert "concurrency" not in flow, "a newer push must not cancel the check of an older one"
+    assert flow["permissions"] == {"contents": "read"} and "secrets." not in text
+    steps = flow["jobs"]["plans"]["steps"]
+    assert steps[0]["with"]["fetch-depth"] == 0 and steps[0]["with"]["persist-credentials"] is False
+    for step in steps:
+        assert re.fullmatch(r"[\w/-]+@[0-9a-f]{40}", step.get("uses", "a@" + "0" * 40))
+        assert "${{" not in step.get("run", ""), "values go in env, never into a command"
+    assert any("check-plan.mjs" in step.get("run", "") for step in steps)
+    assert any("validate --all --strict" in step.get("run", "") for step in steps)
 
 
 def test_the_automatic_scoring_is_locked_down():

@@ -28,6 +28,7 @@ Changes made while building:
 - **Everything is documented, and `tests/test_docs.py` enforces it.** [STEPS.md](STEPS.md) labels every step by layer.
 - **The README was split up** before the repo became public. The steps, setup and examples are now pages in `docs`.
 - **`local/login.py` was added**, at the user's request, so that everyone who downloads this is asked for their own Claude login. On Windows, `setup.ps1` did that already.
+- **Every change needs an OpenSpec plan**, at the user's request, 2026-12-18. OpenSpec had been set up the day before and no change had used it, and the README said that Opus plans and Sonnet builds each change, which was true of none. The changes above were planned in a chat and are recorded here. From now on a change without a plan is refused when Claude Code writes a file, before a push, and on GitHub. This was the first change planned in OpenSpec, see `openspec/changes/archive`. Five files were added: `.claude/hooks/plans.mjs` (what a complete plan is), `.github/scripts/check-plan.mjs` (the check on commits), `.githooks/pre-push` (runs it before a push), `.github/workflows/openspec.yml` (runs it on GitHub) and `tests/test_plan_check.py`. `main` still accepts a direct push, because a required check would also stop the commit that saves the scores. Review found two fixes: the GitHub check is never cancelled by a newer push and skips tags, and the Git hook lets a branch or tag through when GitHub already has its commits.
 
 The rest of this file is the plan as approved.
 

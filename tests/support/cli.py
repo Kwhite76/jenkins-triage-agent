@@ -59,6 +59,48 @@ def copy_repo(target: Path) -> Path:
     return Path(shutil.copytree(ROOT, target / "repo", ignore=skip))
 
 
+def plan_files(name: str = "add-pager", skip_specs: bool = False) -> dict[str, str]:
+    """Make the files of a complete OpenSpec plan, which tests write into a repo of their own.
+
+    Args:
+        name: the name of the change
+        skip_specs: leave out the spec and declare that the change needs none
+
+    Returns:
+        Each path inside the repo, with the text of the file.
+    """
+    folder = f"openspec/changes/{name}"
+    files = {
+        f"{folder}/proposal.md": "# Proposal\n",
+        f"{folder}/tasks.md": "# Tasks\n\n- [ ] 1.1 Do it\n",
+        f"{folder}/.openspec.yaml": "schema: spec-driven\n" + ("skip_specs: true\n" if skip_specs else ""),
+    }
+    if not skip_specs:
+        files[f"{folder}/specs/pager/spec.md"] = "## ADDED Requirements\n"
+    return files
+
+
+def set_plan(repo: Path, planned: bool) -> None:
+    """Give a copy of this repo exactly one complete unfinished change, or none.
+
+    The real repo has a change while one is being built and none afterwards, so a test
+    that depends on it can't use that.
+
+    Args:
+        repo: the copy, from copy_repo
+        planned: True to add a complete plan, False to leave no unfinished change at all
+    """
+    changes = repo / "openspec" / "changes"
+    changes.mkdir(parents=True, exist_ok=True)
+    for folder in changes.iterdir():
+        if folder.name != "archive":
+            shutil.rmtree(folder)
+    if planned:
+        for path, content in plan_files("existing-plan").items():
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text(content)
+
+
 # The heading of the notes for developers, which no triage agent should see.
 NOTES = "# Changing this repo"
 

@@ -13,6 +13,9 @@
       4. Save your Claude login and triage one recorded failure with it.
          This uses your Claude plan or API credit.
 
+    It also switches on the Git hook in .githooks, which refuses a push that comes
+    without an OpenSpec plan. That only sets one Git option in this clone.
+
     Nothing is installed on the PC outside Docker, and no Jenkins is touched.
     Your login is saved in %LOCALAPPDATA%\jenkins-triage\login.env, outside the
     repo, so it can't be committed and the agent can't read the file.
@@ -93,6 +96,9 @@ function Invoke-InContainer {
     param([string[]]$DockerOptions = @(), [string[]]$Command)
     docker run --rm --init --mount "type=bind,source=$Repo,target=/repo" @DockerOptions $Image @Command
 }
+
+# Git never switches on a repo's hooks by itself. This one refuses a push without a plan.
+if (Get-Command git -ErrorAction SilentlyContinue) { git -C $Repo config core.hooksPath .githooks }
 
 Write-Step '1 of 4: Docker'
 Assert-Docker

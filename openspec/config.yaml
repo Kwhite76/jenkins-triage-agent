@@ -15,6 +15,11 @@ context: |
   front of their answer. Ticking off a finished task in tasks.md is part of building.
   A hook refuses writes from the wrong model. Never go around it with a shell command.
 
+  Every change to this repo needs an OpenSpec change first, docs included. It needs a
+  proposal, a tasks.md with at least one task and a spec, or skip_specs: true in its
+  .openspec.yaml. A hook refuses a write outside openspec/ without one, the push is checked
+  by .githooks/pre-push, and GitHub checks it again. Archive the change in the same push.
+
   The triage agents only read. Never give a step that runs an agent a token that can write.
   Every safety limit is in code, with a test that fails when it is removed.
   Add no component or dependency without saying why.

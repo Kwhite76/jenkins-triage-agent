@@ -1,0 +1,39 @@
+#!/bin/sh
+# Layer: Development. Refuses a push whose commits come without an OpenSpec plan.
+#
+# Git runs this before it sends anything, and passes one line for each branch or tag:
+#   <local ref> <local hash> <remote ref> <remote hash>
+# Switch it on once in each clone with: git config core.hooksPath .githooks
+# The rule is in .github/scripts/check-plan.mjs, which GitHub runs too.
+
+if ! command -v node >/dev/null 2>&1; then
+    echo "Nothing was sent: the plan check needs Node.js, and it is not installed." >&2
+    echo "Install Node.js 22.20 or later from https://nodejs.org, then push again." >&2
+    exit 1
+fi
+
+root=$(git rev-parse --show-toplevel) || exit 1
+zero=0000000000000000000000000000000000000000
+status=0
+
+while read -r local_ref local_hash remote_ref remote_hash; do
+    # Deleting a branch changes no file. The hash has 64 zeros in a SHA-256 repo.
+    case "$local_hash" in
+        *[!0]*) ;;
+        *) continue ;;
+    esac
+    # A branch or tag on commits that GitHub has already brings no new change. If this
+    # command fails, nothing is skipped.
+    if [ -n "$(git branch --remotes --contains "$local_hash^{commit}" 2>/dev/null)" ]; then
+        echo "Nothing new to check: $local_ref" >&2
+        continue
+    fi
+    [ -n "$remote_hash" ] || remote_hash=$zero
+    echo "Checking for a plan: $local_ref" >&2
+    node "$root/.github/scripts/check-plan.mjs" "$remote_hash" "$local_hash" >&2 </dev/null || status=1
+done
+
+if [ "$status" -ne 0 ]; then
+    echo "Nothing was sent. To skip this check once, use git push --no-verify. GitHub will still mark the push as failed." >&2
+fi
+exit "$status"

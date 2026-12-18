@@ -22,6 +22,8 @@ Everything must be documented. `tests/test_docs.py` fails if a class, function, 
 
 [OpenSpec](https://github.com/Fission-AI/OpenSpec) keeps a written plan for each change to this repo. Nothing in a triage uses it. **Opus writes the plan and Sonnet builds it.**
 
+**Every change needs a plan, also a fix to the docs.** A plan is a folder in `openspec/changes` with a `proposal.md`, a `tasks.md` that has at least one task, and at least one `spec.md` below `specs/`. The changes that were made before this rule were planned in a chat, and are recorded in [PLAN.md](PLAN.md).
+
 Install it once. It needs Node.js 22.20 or later:
 
 ```bash
@@ -39,11 +41,35 @@ Then open Claude Code in this folder and type:
 | `/openspec-sync-specs` | Copy its specs into the main ones | Sonnet |
 | `/openspec-archive-change` | Finish it | Sonnet |
 
+How the rule is checked, in three places:
+
+| Where | When | What happens |
+| - | - | - |
+| `.claude/hooks/models.mjs` | Claude Code writes a file in your own session | Sonnet may only write a file outside `openspec/` while a complete, unfinished change exists. The main specs and the archive need none |
+| `.githooks/pre-push` | You push | The commits must touch a complete plan, or nothing is sent. A branch or tag on commits that GitHub already has is let through, because it brings no new change |
+| `.github/workflows/openspec.yml` | After each push to a branch, and for each pull request | The same check, plus `openspec validate --all --strict`. A failure shows on the commit. A newer push never cancels the check of an older one, because each run covers only its own commits |
+
+Both checks run `.github/scripts/check-plan.mjs`, and all three use `.claude/hooks/plans.mjs` to decide if a plan is complete. A plan counts if the commits add or change a file in its folder, and it is complete at the last commit. If the commits archive it, that counts too, but a plan that was archived before them does not. The only commit that needs no plan is the one where GitHub saves new scores: it comes from `github-actions[bot]` and changes only `evals/latest.json` and the table in the README.
+
+**Switch on the Git hook once in each clone.** `local/setup.ps1` does it for you. Otherwise run:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+It needs Node.js, like OpenSpec does.
+
+**If a push or a write is refused:** it names the files and what the plan lacks. Type `/openspec-propose` followed by what you want to change, let Opus write the plan, then build it with `/openspec-apply-change`, and push again. Archive the change in the same push (`/openspec-archive-change`), so that the plan is in `openspec/changes/archive` and the next change starts clean.
+
+**Keep the plan short for a small change.** Two or three lines in the proposal, one task, and `skip_specs: true` in the change's `.openspec.yaml` instead of a spec. The check still wants all three parts, because a rule with an exception for small changes would soon cover all of them.
+
+**What this does not stop:** `git push --no-verify` skips the Git hook, and `main` still accepts a direct push, because a required check on GitHub would also stop the commit that saves the scores. Such a push is marked as failed on GitHub, but it is not refused. The checks are for people and agents who forget, and a made-up plan gets past them. Whether the plan is good, or fits the code, is for the reviewer.
+
 How the models are kept apart:
 
 - Each command names its own model in `.claude/skills/openspec*`. That works only when you type the command, so Claude can't start a planning, building or archiving step itself.
 - A command's model lasts for one message. After that, the session is back on Sonnet, the default in `.claude/settings.json`. **If Opus asks you something, start your answer with the same command.**
-- **A hook enforces it.** `.claude/hooks/models.mjs` runs before every file write in your own sessions here. Only Opus can write a plan, and only Sonnet can write anything else, apart from ticking off tasks. If the hook can't run, nothing is written. It does not see files written by a shell command, so `openspec/config.yaml` tells Claude not to do that.
+- **A hook enforces it.** `.claude/hooks/models.mjs` runs before every file write in your own sessions here. Only Opus can write a plan, and only Sonnet can write anything else, apart from ticking off tasks. Sonnet must also have a complete plan first, unless it writes the main specs or the archive. If the hook can't run, nothing is written. It does not see files written by a shell command, so `openspec/config.yaml` tells Claude not to do that.
 
 > [!NOTE]
 > If you have OpenSpec's skills in your home folder too, Claude Code uses those instead, and they name no model. Look for folders named `openspec-...` in `.claude\skills` in your home folder. The hook still applies to them.
@@ -92,7 +118,8 @@ Checked on 2026-12-18 against Anthropic's [best practices for Claude Code](https
 | `config/allowed_tools.json` | 🟧 Hooks | The tools each agent may use |
 | `.claude/hooks/allowlist.py` | 🟧 Hooks | Refuses other tools |
 | `.claude/hooks/audit.py` | 🟧 Hooks | Writes the audit log |
-| `.claude/hooks/models.mjs` | 🟧 Hooks | Only in your own sessions: lets Opus write plans and Sonnet write the rest |
+| `.claude/hooks/models.mjs` | 🟧 Hooks | Only in your own sessions: lets Opus write plans, and Sonnet write the rest once a complete plan exists |
+| `.claude/hooks/plans.mjs` | 🟧 Hooks | The one definition of a complete OpenSpec plan, used by the model hook and the commit check |
 | `config/mcp.json` | 🟩 MCP | The two servers |
 | `CLAUDE.md` | 🟪 Agent | Rules and background for every run |
 | `.claude/rules/development.md` | ⬛ Development | Notes for changing this repo. Loads only in your own sessions, so the agents never see it |
@@ -136,3 +163,6 @@ Checked on 2026-12-18 against Anthropic's [best practices for Claude Code](https
 | `.claude/settings.json` | ⬛ Development | For your own sessions in this repo: Sonnet as default, the model hook, and no reading of `.env` |
 | `.github/workflows/tests.yml` | ⬛ Tests | Runs every free test on GitHub after each push |
 | `.github/workflows/scores.yml` | ⬛ Evals | Scores the agent again when its instructions change. Uses Claude |
+| `.github/workflows/openspec.yml` | ⬛ Tests | Checks after each push to a branch and for each pull request that the commits come with a plan, and validates every spec and change |
+| `.github/scripts/check-plan.mjs` | ⬛ Development | Decides if a set of commits has a plan. The Git hook and GitHub both run it |
+| `.githooks/pre-push` | ⬛ Development | Runs that check before a push, once you switch it on |

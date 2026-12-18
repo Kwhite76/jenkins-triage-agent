@@ -329,3 +329,12 @@ def test_the_demo_bug_breaks_exactly_one_test():
             empty = "TypeError"
         results.append((full, empty))
     assert results == [(13, 0), (13, "TypeError")]
+
+
+def test_setup_switches_on_the_git_hook():
+    """Setup sets the one Git option that makes Git use .githooks, and only for this clone."""
+    setup = (ROOT / "local" / "setup.ps1").read_text()
+    assert setup.isascii()
+    assert setup.count("core.hooksPath") == 1
+    assert "git -C $Repo config core.hooksPath .githooks" in setup
+    assert "--global" not in setup and (ROOT / ".githooks" / "pre-push").is_file()

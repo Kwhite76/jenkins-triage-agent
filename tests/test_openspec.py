@@ -15,7 +15,7 @@ import yaml
 
 from triage.run import ROOT
 
-from .support.cli import NOTES, copy_repo
+from .support.cli import NOTES, copy_repo, plan_files, set_plan
 from .support.mock_api import MockApi, text, tool, tool_results
 
 # The model for each OpenSpec skill. Opus plans and Sonnet builds.
@@ -61,33 +61,85 @@ def test_the_rule_reaches_claude_at_each_step():
         assert any("Sonnet only" in rule for rule in config["operations"][step]["guidance"])
 
 
-def ask_hook(tool_name, model, path, **args):
+def test_the_plan_rule_is_written_down():
+    """Claude, the developer notes and the docs all say that every change needs a plan."""
+    config = yaml.safe_load((ROOT / "openspec" / "config.yaml").read_text())
+    assert "Every change to this repo needs an OpenSpec change first" in config["context"]
+    assert "Every change needs a plan" in (ROOT / ".claude" / "rules" / "development.md").read_text()
+    docs = (ROOT / "docs" / "DEVELOPMENT.md").read_text()
+    assert "git config core.hooksPath .githooks" in docs and "Every change needs a plan" in docs
+
+
+def run_hook(call, root=ROOT):
     """Run the model hook the way Claude Code does.
+
+    Args:
+        call: the PreToolUse event, as a dict or as the raw text to send
+        root: the folder that Claude Code says is the project
+
+    Returns:
+        The finished process.
+    """
+    return subprocess.run(
+        ["node", str(ROOT / ".claude" / "hooks" / "models.mjs")],
+        input=call if isinstance(call, str) else json.dumps(call),
+        env={"PATH": os.environ["PATH"], "CLAUDE_PROJECT_DIR": str(root)},
+        capture_output=True,
+        text=True,
+    )
+
+
+def ask_hook(tool_name, model, path, root=ROOT, **args):
+    """Ask the model hook about one write.
 
     Args:
         tool_name: such as Write
         model: the model that is asking, or None to leave it out
         path: file to write, inside the repo or absolute
+        root: the repo to ask in. Anything that Sonnet may write needs one with a plan
         args: the tool's other arguments
 
     Returns:
         (allow, deny or ask, the reason).
     """
-    call = {"tool_name": tool_name, "tool_input": {"file_path": str(ROOT / path), **args}}
+    call = {"tool_name": tool_name, "tool_input": {"file_path": str(root / path), **args}}
     if model:
         call["model"] = model
-    done = subprocess.run(
-        ["node", str(ROOT / ".claude" / "hooks" / "models.mjs")],
-        input=json.dumps(call),
-        env={"PATH": os.environ["PATH"], "CLAUDE_PROJECT_DIR": str(ROOT)},
-        capture_output=True,
-        text=True,
-    )
+    done = run_hook(call, root)
     assert done.returncode == 0, done.stderr
     if not done.stdout:
         return "allow", ""
     answer = json.loads(done.stdout)["hookSpecificOutput"]
     return answer["permissionDecision"], answer["permissionDecisionReason"]
+
+
+def make_repo(folder, files):
+    """Write files into a folder, for the hook to look at.
+
+    Args:
+        folder: where to write
+        files: each path inside the repo, with its text
+
+    Returns:
+        The folder.
+    """
+    for path, content in files.items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text(content)
+    return folder
+
+
+@pytest.fixture
+def planned(tmp_path):
+    """Give a repo that has one complete, unfinished change.
+
+    Args:
+        tmp_path: folder for the repo
+
+    Returns:
+        Its path.
+    """
+    return make_repo(tmp_path / "planned", plan_files())
 
 
 # A plan file, and files that are not plans.
@@ -113,21 +165,22 @@ def test_only_opus_writes_plans(path):
 
 
 @pytest.mark.parametrize("path", BUILDS)
-def test_only_sonnet_builds(path):
+def test_only_sonnet_builds(path, planned):
     """Opus can't slip from a plan into the code."""
-    assert ask_hook("Write", "claude-sonnet-5-5", path, content="x")[0] == "allow"
-    decision, reason = ask_hook("Write", "claude-opus-5-5", path, content="x")
+    assert ask_hook("Write", "claude-sonnet-5-5", path, planned, content="x")[0] == "allow"
+    decision, reason = ask_hook("Write", "claude-opus-5-5", path, planned, content="x")
     assert decision == "deny" and "/openspec-apply-change" in reason
 
 
-def test_sonnet_may_tick_tasks_and_nothing_else():
+def test_sonnet_may_tick_tasks_and_nothing_else(tmp_path):
     """Building includes ticking off tasks, but not rewriting them."""
     path = "openspec/changes/add-pager/tasks.md"
     old = "- [ ] 1.1 Add the adapter"
     ticked = {"old_string": old, "new_string": old.replace("[ ]", "[x]")}
     changed = {"old_string": old, "new_string": "- [x] 1.1 Skip the adapter"}
-    assert ask_hook("Edit", "claude-sonnet-5-5", path, **ticked)[0] == "allow"
-    assert ask_hook("Edit", "claude-sonnet-5-5", path, **changed)[0] == "deny"
+    empty = tmp_path / "empty"
+    assert ask_hook("Edit", "claude-sonnet-5-5", path, empty, **ticked)[0] == "allow"
+    assert ask_hook("Edit", "claude-sonnet-5-5", path, empty, **changed)[0] == "deny"
 
 
 def test_the_hook_when_something_is_missing(tmp_path):
@@ -139,6 +192,132 @@ def test_the_hook_when_something_is_missing(tmp_path):
         assert subprocess.run(hook, input=broken, capture_output=True, text=True).returncode == 2
     settings = json.loads((ROOT / ".claude" / "settings.json").read_text())
     assert settings["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"] == "block"
+
+
+def plans_in(files):
+    """Ask plans.mjs which of these files make a complete plan.
+
+    Args:
+        files: each path inside the repo, with its text
+
+    Returns:
+        What each unfinished change lacks, by name.
+    """
+    script = (
+        "import { review } from %s;"
+        "const files = JSON.parse(process.env.FILES);"
+        "console.log(JSON.stringify([...review(Object.keys(files), (path) => files[path])]));"
+    ) % json.dumps((ROOT / ".claude" / "hooks" / "plans.mjs").as_uri())
+    done = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        env={"PATH": os.environ["PATH"], "FILES": json.dumps(files)},
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    return dict(json.loads(done.stdout))
+
+
+def test_a_complete_change_lacks_nothing():
+    """A proposal, a task and a spec are enough, and archived changes and other files are not plans."""
+    files = plan_files() | {
+        "openspec/changes/archive/2026-12-17-old/proposal.md": "x",
+        "openspec/config.yaml": "x",
+    }
+    assert plans_in(files) == {"add-pager": []}
+
+
+@pytest.mark.parametrize(
+    "leave_out, lacks",
+    [
+        ("proposal.md", ["proposal.md"]),
+        ("tasks.md", ["tasks.md"]),
+        ("specs/pager/spec.md", ["a spec.md below specs/"]),
+    ],
+)
+def test_each_missing_part_is_named(leave_out, lacks):
+    """A change that lacks one part says which."""
+    files = {path: text for path, text in plan_files().items() if not path.endswith(leave_out)}
+    assert plans_in(files) == {"add-pager": lacks}
+
+
+def test_a_task_list_needs_a_task():
+    """Headings and notes in tasks.md are not tasks. Ticked ones are."""
+    path = "openspec/changes/add-pager/tasks.md"
+    assert plans_in(plan_files() | {path: "# Tasks\n\nNothing yet.\n- [] 1.1 no space\n"}) == {
+        "add-pager": ["a task in tasks.md"]
+    }
+    assert plans_in(plan_files() | {path: "# Tasks\n\n- [x] 1.1 Done\n"}) == {"add-pager": []}
+
+
+def test_a_change_may_skip_its_specs():
+    """skip_specs: true replaces the spec, and only that exact setting does."""
+    assert plans_in(plan_files(skip_specs=True)) == {"add-pager": []}
+    path = "openspec/changes/add-pager/.openspec.yaml"
+    for yaml_text in ("skip_specs: false\n", "other: skip_specs: true\n", "# skip_specs: true\n"):
+        assert plans_in(plan_files(skip_specs=True) | {path: yaml_text}) == {
+            "add-pager": ["a spec.md below specs/"]
+        }
+
+
+def test_each_change_is_judged_alone():
+    """A complete change does not make an incomplete one complete."""
+    files = plan_files() | plan_files("half-done", skip_specs=True)
+    del files["openspec/changes/half-done/proposal.md"]
+    assert plans_in(files) == {"add-pager": [], "half-done": ["proposal.md"]}
+
+
+@pytest.mark.parametrize("model", ["claude-sonnet-5-5"])
+def test_building_needs_a_plan(tmp_path, planned, model):
+    """With no change, or an unfinished plan, Sonnet is told to ask for /openspec-propose."""
+    half = make_repo(tmp_path / "half", {"openspec/changes/add-pager/proposal.md": "x"})
+    for root in (tmp_path / "none", half):
+        decision, reason = ask_hook("Write", model, "triage/run.py", root, content="x")
+        assert decision == "deny" and "/openspec-propose" in reason, reason
+    assert "add-pager lacks tasks.md" in reason
+    assert ask_hook("Write", model, "triage/run.py", planned, content="x")[0] == "allow"
+
+
+def test_a_ticked_off_plan_still_counts(tmp_path):
+    """A change stays unfinished until it is archived, even when every task is done."""
+    done = plan_files() | {"openspec/changes/add-pager/tasks.md": "- [x] 1.1 Done\n"}
+    root = make_repo(tmp_path / "done", done)
+    assert ask_hook("Write", "claude-sonnet-5-5", "triage/run.py", root, content="x")[0] == "allow"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "openspec/specs/pager/spec.md",
+        "openspec/changes/archive/2026-12-18-add-pager/proposal.md",
+        "openspec/config.yaml",
+    ],
+)
+def test_finishing_a_change_needs_no_plan(tmp_path, path):
+    """The main specs, the archive and OpenSpec's settings are where a finished plan ends up."""
+    assert ask_hook("Write", "claude-sonnet-5-5", path, tmp_path, content="x")[0] == "allow"
+
+
+def test_a_plan_in_the_archive_is_no_plan(tmp_path):
+    """Only an unfinished change lets Sonnet build."""
+    archived = {
+        path.replace("changes/", "changes/archive/2026-12-17-"): text for path, text in plan_files().items()
+    }
+    root = make_repo(tmp_path / "archived", archived)
+    assert ask_hook("Write", "claude-sonnet-5-5", "triage/run.py", root, content="x")[0] == "deny"
+
+
+def test_the_plan_check_fails_closed(tmp_path):
+    """If the plans can't be read, the write is blocked."""
+    # The changes folder is a file, so it can't be listed.
+    root = make_repo(tmp_path / "broken", {"openspec/changes": "x"})
+    call = {
+        "tool_name": "Write",
+        "model": "claude-sonnet-5-5",
+        "tool_input": {"file_path": str(root / "a.py")},
+    }
+    done = run_hook(call, root)
+    assert done.returncode == 2 and "Blocked" in done.stderr and not done.stdout
 
 
 def test_the_hook_works_in_claude_code(tmp_path):
@@ -155,7 +334,19 @@ def test_the_hook_works_in_claude_code(tmp_path):
         assert {name for name in (plan, "pager.py") if (folder / "repo" / name).exists()} == written
 
 
-def run_session(tmp_path, prompt, calls, *options, seen=None):
+def test_nothing_is_built_without_a_plan_in_claude_code(tmp_path):
+    """In a real session, Sonnet's write is refused until a plan exists, and the reason says what to type."""
+    calls = [("Write", {"file_path": "pager.py", "content": "x"})]
+    for planned in (False, True):
+        folder = tmp_path / str(planned)
+        folder.mkdir()
+        options = ("--permission-mode", "acceptEdits")
+        _, results = run_session(folder, "/openspec-apply-change add-pager", calls, *options, planned=planned)
+        assert (folder / "repo" / "pager.py").exists() is planned
+        assert ("/openspec-propose" in results) is not planned, results
+
+
+def run_session(tmp_path, prompt, calls, *options, seen=None, planned=True):
     """Type something in a real Claude Code session in a copy of this repo.
 
     Args:
@@ -164,6 +355,7 @@ def run_session(tmp_path, prompt, calls, *options, seen=None):
         calls: what the scripted model does, as (tool, arguments). File paths are inside the repo
         options: more command line options
         seen: a list that gets every request with tools, or None
+        planned: False to take every unfinished change out of the copy, so that there is no plan
 
     Returns:
         (model of each request, text of all tool results).
@@ -187,6 +379,7 @@ def run_session(tmp_path, prompt, calls, *options, seen=None):
         return [tool(name, **args)]
 
     repo = copy_repo(tmp_path)
+    set_plan(repo, planned)
     api = MockApi(brain)
     (tmp_path / "home").mkdir()
     env = {

@@ -152,9 +152,7 @@ It began with [my brief](docs/SPEC.md): agents that only read, hooks that block 
 - **Fix it, too.** Opening and merging fixes was not in the brief. I added it with a separate token that no agent ever gets.
 - **Tests before a merge.** At first a fix was merged on the reviewer's word alone. I changed that, so Jenkins now has to test that exact commit.
 - **Check what it says about itself.** In a live run, a fix claimed a change that it hadn't made. Now that stops the merge.
-- **One model plans, another builds.** Opus writes the plan for a change to this repo and Sonnet builds it. A hook enforces that.
-
-The [plan](docs/PLAN.md) lists every change and the reason for it.
+- **A plan for every change, written by one model and built by another.** Everything up to and including the README split was planned in a chat and recorded in the [plan](docs/PLAN.md), not in OpenSpec. After that I made it a rule that each change needs an OpenSpec plan, written by Opus and built by Sonnet. A hook in Claude Code and a Git hook refuse a change without a plan, and GitHub marks it as failed, because it does not refuse it. The first plan is the one that added this rule, and it is in [the archive](openspec/changes/archive).
 
 ## More
 
