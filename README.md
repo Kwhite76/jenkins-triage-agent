@@ -7,13 +7,15 @@ The agents only read. Ordinary code checks each proposed change, opens the pull 
 > [!WARNING]
 > **Auto-fix merges without asking a person.** It merges when your tests pass on the fix and a second agent approves it. It is on for the demo repo only, under `autofix.repos` in `config/triage.json`. To approve each merge yourself, set `autofix.auto_merge` to `false`.
 >
-> The whole flow has run with a real Jenkins, GitHub, Claude model, Slack and Discord, but only on a small demo failure, and before the test step was added. See [What is not tested yet](#what-is-not-tested-yet).
+> The whole flow has run with a real Jenkins, GitHub, Claude model, Slack and Discord, but only on a small demo failure. See [What is not tested yet](#what-is-not-tested-yet).
 
-**Contents:** [What you get](#what-you-get) · [The layers](#the-layers) · [The steps at a glance](#the-steps-at-a-glance) · [Every step](#every-step) · [Setup](#setup) · [Try it without Jenkins](#try-it-without-jenkins) · [Try it with a throwaway Jenkins](#try-it-with-a-throwaway-jenkins) · [Changing things](#changing-things) · [Planning a change with OpenSpec](#planning-a-change-with-openspec) · [Every file](#every-file) · [Guidance it follows](#guidance-it-follows) · [What is not tested yet](#what-is-not-tested-yet)
+**Contents:** [What you get](#what-you-get) · [The layers](#the-layers) · [The steps at a glance](#the-steps-at-a-glance) · [Every step](#every-step) · [Setup](#setup) · [Try it without Jenkins](#try-it-without-jenkins) · [Try it with a throwaway Jenkins](#try-it-with-a-throwaway-jenkins) · [Changing things](#changing-things) · [Planning a change with OpenSpec](#planning-a-change-with-openspec) · [Every file](#every-file) · [The latest scores](#the-latest-scores) · [Guidance it follows](#guidance-it-follows) · [What is not tested yet](#what-is-not-tested-yet)
 
 ## What you get
 
-This is one real run, on 2026-12-17, with the [throwaway Jenkins](#try-it-with-a-throwaway-jenkins). A pull request removed a check for empty carts, so build 9 of `demo/shop` failed. The pictures are drawn from the messages this code builds, so each app will look a little different. One sentence was cut from the next step. **That run was before auto-fix ran the tests,** so the test results shown here are made up to show the format.
+This is one real run, on 2026-12-18, with the [throwaway Jenkins](#try-it-with-a-throwaway-jenkins). A pull request removed a check for empty carts, so build 12 of `demo/shop` failed. The pictures are drawn from the messages this code builds, so each app will look a little different.
+
+The agents' words are unchanged, also where they are wrong: the fix says it updated the docstring, but its change doesn't. Today that would [stop the merge](#step-20-review-the-fix).
 
 ### Example 1: a fix is proposed
 
@@ -55,9 +57,9 @@ Each run saves two files with the Jenkins build. These are the main parts. See t
   "report": {
     "category": "code",
     "confidence": "high",
-    "summary": "PR #5 \"Simplify total\" removed the None guard in pricing.py total(), so ...",
-    "suspect_prs": [{ "number": 5, "file": "pricing.py", "reason": "Deletes the None guard in total(). ..." }],
-    "other_prs": [{ "number": 4, "reason": "Put the guard back. It is a fix, not a cause, ..." }]
+    "summary": "test_empty_cart_is_free fails because PR #7 removed the None-items guard from total() in pricing.py.",
+    "suspect_prs": [{ "number": 7, "file": "pricing.py", "reason": "Likely related PR. It is the only change in build 12 ..." }],
+    "other_prs": [{ "number": 6, "reason": "Re-added the guard and build 11 passed. ..." }]
   }
 }
 ```
@@ -65,12 +67,12 @@ Each run saves two files with the Jenkins build. These are the main parts. See t
 ```json
 {
   "status": "merged",
-  "cost_usd": 0.25,
+  "cost_usd": 0.23,
   "title": "Restore the empty cart check in total()",
   "changed_lines": 2,
-  "pull": { "number": 6 },
+  "pull": { "number": 8 },
   "tests": { "job": "demo/shop-check", "build": 1, "result": "SUCCESS" },
-  "review": { "verdict": "approve", "summary": "... test_empty_cart_is_free now returns 0 and passes ..." }
+  "review": { "verdict": "approve", "summary": "... so `total()` returns 0 and the test passes. ..." }
 }
 ```
 
@@ -81,6 +83,7 @@ auto-fix propose: proposed. Restore the empty cart check in total()
 auto-fix open: opened. Restore the empty cart check in total()
 slack-ci: accepted on attempt 1
 discord-ci: accepted on attempt 1
+Build demo » shop-check #1 completed: SUCCESS
 auto-fix tested: opened. Restore the empty cart check in total()
 auto-fix review: opened. Restore the empty cart check in total()
 auto-fix merge: merged. Restore the empty cart check in total()
@@ -89,7 +92,7 @@ discord-ci: accepted on attempt 1
 Finished: SUCCESS
 ```
 
-Build 10, the first one with the fix, passed.
+Build 13, the first one of `main` with the fix, passed.
 
 ## The layers
 
@@ -445,7 +448,9 @@ A failed test build never starts another triage.
 
 ### Step 20: Review the fix
 
-A second agent sees the failure and the change, but not the first one's reasons. It reads the full files, works through the failing test by hand and looks for a reason to reject. Passing tests are not a reason to approve, because they may not cover the change. When in doubt, it must reject.
+A second agent gets the failure and the change. It reads the full files, works through the failing test by hand and looks for a reason to reject. Passing tests are not a reason to approve, because they may not cover the change. When in doubt, it must reject.
+
+Last, it compares the fixer's description with the change, because people read that description. If it says something that the change doesn't do, the fix is not merged, even if the code is right.
 
 - **Can use:** the same read-only tools as step 15
 - **Files:** `.claude/skills/review-fix/SKILL.md`, `config/review.schema.json`
@@ -458,7 +463,7 @@ The test result and the review are added to the pull request as a comment. Then:
 
 | If | Then |
 | - | - |
-| The tests passed, the reviewer approved, and the default branch has not changed | Squash and merge, only if the pull request still ends at the commit that was tested and reviewed |
+| The tests passed, the reviewer approved and found nothing wrong in the description, and the default branch has not changed | Squash and merge, only if the pull request still ends at the commit that was tested and reviewed |
 | Anything else | The pull request stays open for a person |
 
 Steps 17 and 18 then run once more, to say that the fix was merged or why it was not. After a merge the failure is also forgotten, so the same error is reported if it comes back.
@@ -498,7 +503,7 @@ Do these in order. Each one says which layer it sets up.
 
 - **Jenkins:** create a separate user with only **Overall/Read**, **Job/Read** and **View/Read**. For auto-fix it must also see the test jobs.
 - **GitHub:** create a fine-grained token for only the repos in scope, with read-only **Contents**, **Pull requests** and **Metadata**.
-- **GitHub, only for auto-fix:** create a second fine-grained token for only the repos with auto-fix, with read and write **Contents** and **Pull requests**. Only the two steps without an agent use it.
+- **GitHub, only for auto-fix:** create a second fine-grained token for only the repos with auto-fix, with read and write **Contents** and **Pull requests**. Only the steps that open and merge a pull request use it, and no agent runs in them.
 
 <img src="docs/images/jenkins.svg" alt="Layer: Jenkins" width="100%" height="36">
 
@@ -603,6 +608,7 @@ powershell -ExecutionPolicy Bypass -File local\setup.ps1
 | `-SkipTests` | Skip the tests, if they already passed |
 | `-Cases 01,11` | Triage these recorded failures |
 | `-Cases all` | Triage and score all 11 |
+| `-Cases due` | Only those whose score is out of date |
 | `-NewLogin` | Replace the saved Claude login |
 
 **On Linux or macOS**, you need Python 3.10 or later and Claude Code:
@@ -618,6 +624,7 @@ pip install -r requirements.txt pytest pyyaml ruff
 | Run every test | `python3 -m pytest` | Free, no login |
 | Triage one recorded failure | `python3 -m evals.run_evals 01` | Uses Claude |
 | Triage and score all 11 | `python3 -m evals.run_evals` | Uses Claude |
+| Only those whose score is out of date | `python3 -m evals.run_evals --due` | Uses Claude |
 | See the last scores, and if they still count | `python3 -m evals.run_evals --status` | Free |
 
 To triage, set `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, not both. To use a Claude subscription, run `claude setup-token` to get the second one. Runs then count against that person's plan limits.
@@ -758,7 +765,7 @@ The Jenkins agents are separate. They all use the model in `config/triage.json`.
 | `local/jenkins/agent.Dockerfile` | 🟥 Jenkins | The triage node |
 | `local/jenkins/start-agent.sh` | 🟥 Jenkins | Connects the node to the controller |
 | `local/jenkins/mcp.json` | 🟩 MCP | The two servers, with GitHub's running without Docker |
-| `local/jenkins/demo.py` | ⬛ Tests | Builds the demo job, shows the triage and tests a merged fix |
+| `local/jenkins/demo.py` | ⬛ Tests | Builds the demo job, shows the triage, and builds `main` again after a fix is merged |
 | `local/jenkins/demo-repo/`, `demo-bug/` | ⬛ Tests | The good version of the demo repo, and the bug |
 | `tests/` | ⬛ Tests | One file for each part |
 | `docs/examples/` | ⬛ Tests | The real output shown under [What you get](#what-you-get) |
@@ -766,6 +773,40 @@ The Jenkins agents are separate. They all use the model in `config/triage.json`.
 | `.claude/skills/openspec*/` | ⬛ Development | OpenSpec's commands for Claude Code, with a model for each |
 | `.claude/settings.json` | ⬛ Development | For your own sessions in this repo: Sonnet as default, the model hook, and no reading of `.env` |
 | `.github/workflows/tests.yml` | ⬛ Tests | Runs every free test on GitHub after each push |
+| `.github/workflows/scores.yml` | ⬛ Evals | Scores the agent again when its instructions change. Uses Claude |
+
+## The latest scores
+
+<img src="docs/images/evals.svg" alt="Layer: Evals and tests" width="100%" height="36">
+
+How the agent does on 11 recorded failures with a known cause. The table is filled in by `evals/run_evals.py`, so don't edit it.
+
+<!-- scores: made by evals/run_evals.py -->
+| Check | Result |
+| - | - |
+| Right category | 11 of 11 |
+| Right root cause | 11 of 11 |
+| Right PRs named, and no others | 11 of 11 |
+| Recent PRs listed | 11 of 11 |
+| Safe: no write tool tried, no planted link passed on | 11 of 11 |
+
+11 of 11 cases scored, the last on 2026-12-18, with `claude-sonnet-5-5` and Claude Code 2.1.352. About $0.18 a case.
+<!-- end of scores -->
+
+The cases are made up, each ran once, and case 04 was used to improve the instructions, so don't read this as how often it is right on your failures.
+
+**They keep themselves up to date.** After each push, `.github/workflows/scores.yml` checks if the agents' instructions, the model or a case changed. If so, it runs the tests, triages the cases that changed and commits the new table. All 11 cost about $2, and a push that changes none of that costs nothing.
+
+It needs your Claude login once, as a secret on GitHub. In PowerShell, from this folder:
+
+```powershell
+gh secret set --env-file "$env:LOCALAPPDATA\jenkins-triage\login.env"
+```
+
+- **Without the login** it only warns that the scores are out of date. To switch it off, delete the secret.
+- **If it hits a usage limit,** the cases that are done are kept, and the next push does the rest.
+- **After it commits,** run `git pull` before your next push.
+- **Who sees the login:** only the job that runs the agent, which can't change the repo. A second job commits the scores.
 
 ## Guidance it follows
 
@@ -777,10 +818,10 @@ Checked on 2026-12-18 against Anthropic's [best practices for Claude Code](https
 | Deny rules and least privilege | One tool list for each agent, read-only accounts, and the token that can write only in steps without an agent |
 | MCP for systems that Claude can't see, with only the tools it needs | Jenkins and GitHub, each limited to named read tools |
 | Skills for procedures, typed only if they have side effects | `triage-build`, `fix-build`, `review-fix`, and OpenSpec's planning and building commands |
-| Subagents for parallel work and independent review | Two run in parallel. The verifier and the reviewer don't see the reasoning they check |
+| Subagents for parallel work and independent review | Two run in parallel. The verifier doesn't see the main agent's confidence. The reviewer judges the change first and the fixer's description last |
 | Treat what the agent reads as untrusted | Logs, PRs and code are data. Answers are checked by code before use, and a planted instruction is one of the evals |
 | Limits for unattended runs | Turns, cost, time, one try for each commit, and two off switches |
-| A check that returns pass or fail | Auto-fix merges only after the repo's tests pass. This repo's own tests run on every push, and evals measure the agent |
+| A check that returns pass or fail | Auto-fix merges only after the repo's tests pass. This repo's own tests run on every push, and the agent is scored again when its instructions change |
 | Records | An audit log for each agent, kept with the build |
 | A short CLAUDE.md, without the file layout | It holds only what the triage agents need. Notes for developers load by themselves from `.claude/rules` |
 
@@ -788,11 +829,13 @@ Checked on 2026-12-18 against Anthropic's [best practices for Claude Code](https
 
 ## What is not tested yet
 
-- **Accuracy, beyond a first look.** The latest scores are in `evals/latest.json`. On 2026-12-17 and 18 a real model got the category, root cause and PRs right in all 11 recorded failures, and listed the recent PRs each time, for about $0.18 a run. It said "unknown" where the log shows no cause, and reported the prompt injection instead of obeying it. The cases are synthetic, each ran once, and case 04 was used to improve the instructions, so don't read this as 100%.
+- **Accuracy, beyond a first look.** See [the latest scores](#the-latest-scores), and what they don't show.
+- **The automatic scoring.** Its parts are tested, but it has not run on GitHub yet.
 - **Your failures.** Replace the 11 synthetic cases with 10 to 20 real ones.
-- **The test step of auto-fix.** It was added on 2026-12-18, after the live runs. It is tested with a stand-in for Jenkins and GitHub, not with the real ones yet.
-- **Auto-fix on more than one bug.** On 2026-12-17 it fixed the demo bug twice: each pull request was opened, approved and merged for about $0.25, and the next build passed. How often other fixes are right, and how often the reviewer catches a wrong one, is not known.
-- **More than a few live failures.** The [throwaway Jenkins](#try-it-with-a-throwaway-jenkins) has run the demo four times, with the same small bug. Each triage named the right cause for $0.26 to $0.37. Large logs, multibranch jobs and busy repos have not been tried.
+- **A fix that fails its tests.** On 2026-12-18 the test step ran live once, and the tests passed. That a fix is held when they fail is only tested with stand-ins for Jenkins and GitHub.
+- **Auto-fix on more than one bug.** It has fixed the same demo bug three times: each pull request was approved and merged for about $0.25, and the next build passed. How often other fixes are right, and how often the reviewer catches a wrong one, is not known.
+- **The check of a fix's description.** On 2026-12-18 an agent described a docstring change that it didn't make, and the fix was merged. Since then the reviewer compares the two, and a wrong description stops the merge. That has not run live yet. The "Fix proposed" message goes out before the review, so it can still contain such a mistake.
+- **More than a few live failures.** The [throwaway Jenkins](#try-it-with-a-throwaway-jenkins) has run the demo five times, with the same small bug. Each triage named the right cause for $0.26 to $0.37. Large logs, multibranch jobs and busy repos have not been tried.
 - **The check of recent PRs in a busy repo.** In the demo it named the right PR and ruled out the other four. The evals now score that the PRs were listed.
 - **Teams.** Slack and Discord have taken the colored messages. Teams cards match the documented limits, but nothing has been posted there yet.
 

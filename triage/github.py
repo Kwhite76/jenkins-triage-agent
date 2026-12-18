@@ -220,11 +220,11 @@ class GitHub:
         self.call("POST", f"/issues/{number}/comments", {"body": body})
 
     def merge(self, number: int, sha: str, title: str, message: str) -> str:
-        """Squash and merge a pull request, only if it still ends at the reviewed commit.
+        """Squash and merge a pull request, only if it still ends at the tested and reviewed commit.
 
         Args:
             number: its number
-            sha: the commit that was reviewed
+            sha: the commit that was tested and reviewed
             title: first line of the merge commit
             message: rest of the merge commit
 

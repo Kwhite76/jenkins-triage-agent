@@ -1,4 +1,4 @@
-"""Auto-fix from proposal to merge, against a fake GitHub.
+"""Auto-fix from proposal to merge, against a fake GitHub and a fake Jenkins.
 
 Most tests replace the agents with fixed answers. The last ones run the real
 Claude Code CLI with a scripted model.
@@ -36,9 +36,9 @@ PROPOSAL = {
     "edits": [{"path": "pricing.py", "old_text": "sum(cart)", "new_text": "sum(cart or [])"}],
 }
 # A good review.
-APPROVED = {"verdict": "approve", "summary": "total(None) now returns 0.", "concerns": []}
+APPROVED = {"verdict": "approve", "summary": "total(None) now returns 0.", "false_claims": [], "concerns": []}
 # The same, but refused.
-REJECTED = {"verdict": "reject", "summary": "A caller would break.", "concerns": ["See cart.py"]}
+REJECTED = APPROVED | {"verdict": "reject", "summary": "A caller would break.", "concerns": ["See cart.py"]}
 # The options that name the failed build.
 BUILD = ["--job", "shop/api", "--build", "42", "--repo", "acme/shop", "--commit", FakeGitHub.HEAD]
 
@@ -289,9 +289,10 @@ def test_rejected_fix_stays_open(flow):
     [
         TriageFailed("the run was stopped after 300 seconds"),
         {"verdict": "approve"},
-        {"verdict": "Approve!", "summary": "x", "concerns": []},
+        APPROVED | {"verdict": "Approve!"},
+        {key: value for key, value in APPROVED.items() if key != "false_claims"},
     ],
-    ids=["timeout", "incomplete", "wrong-word"],
+    ids=["timeout", "incomplete", "wrong-word", "description-not-checked"],
 )
 def test_no_clear_review_means_no_merge(flow, answer):
     """Only a complete answer that says approve leads to a merge."""
@@ -301,12 +302,22 @@ def test_no_clear_review_means_no_merge(flow, answer):
     assert "Not merged" in flow.github.comments[-1]
 
 
-def test_the_reviewer_does_not_see_the_fixers_reasons(flow):
-    """It gets the failure and the change, so it has to judge for itself."""
+def test_the_reviewer_gets_the_description_last(flow):
+    """It sees the failure and the change first, so that it judges them for itself."""
     flow.step("propose", "open", "tested", "review")
-    assert PROPOSAL["explanation"] not in flow.prompts["reviewer"]
-    assert "sum(cart or [])" in flow.prompts["reviewer"]
-    assert flow.report["root_cause"] in flow.prompts["reviewer"]
+    prompt = flow.prompts["reviewer"]
+    parts = [prompt.index(text) for text in (flow.report["root_cause"], "sum(cart or [])", "passed on this")]
+    assert max(parts) < prompt.index(PROPOSAL["explanation"])
+
+
+def test_a_description_that_is_wrong_stops_the_merge(flow):
+    """The code was approved, but people would read something that did not happen."""
+    claim = "It says the docstring was updated, but it was not"
+    flow.answers["reviewer"] = APPROVED | {"false_claims": [claim]}
+    done = flow.all()
+    assert done["status"] == "held" and "description" in done["reason"]
+    assert flow.github.merges == [] and claim in flow.github.comments[0]
+    assert "Not merged" in flow.github.comments[1]
 
 
 @pytest.mark.parametrize("category", ["flaky", "infrastructure", "unknown"])

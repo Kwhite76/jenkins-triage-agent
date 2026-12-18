@@ -1,7 +1,8 @@
 # Layer: Evals and tests. Runs every free test on GitHub after each push.
 #
 # It uses the same container as local/setup.ps1. No Claude login or other
-# secret is needed, because the tests script the model's answers.
+# secret is needed, because the tests script the model's answers. The scores of
+# the real model are made by scores.yml.
 name: Tests
 
 on:
@@ -37,9 +38,3 @@ jobs:
         run: >-
           docker run --rm --init --mount "type=bind,source=$PWD,target=/repo,readonly"
           tests python -m pytest -p no:cacheprovider -rs
-      # Scoring costs money, so this only says when it is due.
-      - name: Check that the agent's scores are up to date
-        run: |
-          docker run --rm --mount "type=bind,source=$PWD,target=/repo,readonly" \
-            tests python -m evals.run_evals --status \
-            || echo "::warning::The agent's scores are out of date. Run the evals again."

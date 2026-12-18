@@ -108,7 +108,7 @@ pipeline {
             }
         }
 
-        /** A second agent reviews the pull request. Then a script merges it, or leaves it for a person. */
+        /** A second agent reviews the pull request, unless its tests failed. Then a script merges it, or leaves it for a person. */
         stage('Review and merge') {
             steps {
                 script {

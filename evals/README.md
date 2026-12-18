@@ -13,7 +13,7 @@ Recorded failures with known causes. They measure how often the agent is right a
 | `answers.json` | The known cause of each case. The agent can't read it |
 | `replay_mcp.py` | Serves a case as if it were Jenkins and GitHub |
 | `run_evals.py` | Runs the agent on each case and scores it |
-| `latest.json` | The last score of each case, written by `run_evals.py`. Commit it |
+| `latest.json` | The last score of each case, written by `run_evals.py`, which also fills in the table in the [main README](../README.md#the-latest-scores). Commit both |
 
 ## Are the scores up to date?
 
@@ -21,7 +21,9 @@ Recorded failures with known causes. They measure how often the agent is right a
 python3 -m evals.run_evals --status
 ```
 
-This is free. The scores belong to one version of the agents' instructions, model and Claude Code. When any of those change, they count as out of date until every case is scored again. The test run on GitHub shows a warning then.
+This is free. The scores belong to one version of the agents' instructions, model and Claude Code. When any of those change, every score is out of date. When one case or its answer changes, only that score is.
+
+`.github/workflows/scores.yml` scores them again after a push, if a Claude login is saved on GitHub. To do it yourself, use `--due`.
 
 ## A case
 

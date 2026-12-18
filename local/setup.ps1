@@ -18,7 +18,8 @@
     repo, so it can't be committed and the agent can't read the file.
 
 .PARAMETER Cases
-    Which recorded failures to triage in step 4, such as 01 or 01,11. Use all for every one.
+    Which recorded failures to triage in step 4, such as 01 or 01,11. Use all for every one,
+    or due for only those whose score is out of date.
 
 .PARAMETER TestsOnly
     Stop after step 3.
@@ -119,8 +120,9 @@ if ($NewLogin -or -not (Test-Path $EnvFile)) { Save-Login }
 # With -File, PowerShell passes 01,11 as one piece of text.
 $names = @($Cases | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($names -contains 'all') { $names = @() }
+if ($names -contains 'due') { $names = @('--due') }
 Invoke-InContainer -DockerOptions @('--env-file', $EnvFile) -Command (@('python', '-m', 'evals.run_evals') + $names)
-if ($LASTEXITCODE -ne 0) { Stop-Setup 'Not every case was scored. The table above says why. For a login problem, run this script again with -NewLogin. For a usage limit, wait until it resets and pass the cases listed as NOT SCORED to -Cases.' }
+if ($LASTEXITCODE -ne 0) { Stop-Setup 'Not every case was scored. The table above says why. For a login problem, run this script again with -NewLogin. For a usage limit, wait until it resets and use -Cases due.' }
 
 Write-Host ''
-Write-Host 'Setup finished. Scores are in evals\latest.json, details in evals\results.' -ForegroundColor Green
+Write-Host 'Setup finished. Scores are in README.md and evals\latest.json, details in evals\results.' -ForegroundColor Green

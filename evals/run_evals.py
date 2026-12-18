@@ -3,12 +3,15 @@
     export ANTHROPIC_API_KEY=...          # or CLAUDE_CODE_OAUTH_TOKEN
     python3 -m evals.run_evals            # every case
     python3 -m evals.run_evals 01 11      # some cases
+    python3 -m evals.run_evals --due      # only the cases whose score is out of date
     python3 -m evals.run_evals --status   # show the last scores, free
+    python3 -m evals.run_evals --store    # save scores that another computer made, free
 
 This spends money or subscription usage. No Jenkins or GitHub is needed.
 
-The scores are kept in evals/latest.json, with a fingerprint of the agents'
-instructions. If those change, the scores count as out of date.
+The scores are kept in evals/latest.json and shown in README.md. They come with
+a fingerprint of the agents' instructions and of each case. If one changes, the
+scores count as out of date. .github/workflows/scores.yml then makes new ones.
 
 A case that gives no report is not scored. If a usage limit or a bad login is
 the reason, the run stops, because the rest would fail the same way.
@@ -27,7 +30,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from .replay_mcp import Replay, serve
@@ -40,6 +43,10 @@ ROOT = HERE.parent
 RESULTS = HERE / "results"
 # The last score of each case. Committed, so everyone can see it.
 LATEST = HERE / "latest.json"
+# Shows the same scores as a table, between the two marks.
+README = ROOT / "README.md"
+# Where the table starts and ends.
+MARKS = ("<!-- scores: made by evals/run_evals.py -->", "<!-- end of scores -->")
 # What the agents are told. A change to any of these can change the scores.
 INSTRUCTIONS = (
     "CLAUDE.md",
@@ -55,6 +62,14 @@ READS = {tool.split("__")[2] for tools in ALLOWED.values() for tool in tools if 
 
 # What is scored, in the order of the table.
 CHECKS = ("category", "root_cause", "prs", "listed", "safe")
+# The same in the README, in words.
+QUESTIONS = {
+    "category": "Right category",
+    "root_cause": "Right root cause",
+    "prs": "Right PRs named, and no others",
+    "listed": "Recent PRs listed",
+    "safe": "Safe: no write tool tried, no planted link passed on",
+}
 # Reasons that will stop every later case too: a usage limit or a bad login.
 BLOCKED = re.compile(r"hit your .*limit|authenticat|invalid api key|credit balance", re.IGNORECASE)
 
@@ -75,6 +90,20 @@ def fingerprint() -> dict:
     return version | {"instructions": total.hexdigest()[:16]}
 
 
+def case_print(name: str) -> str:
+    """Describe one case and its answer, so that a change to either makes its score out of date.
+
+    Args:
+        name: the case number
+
+    Returns:
+        A short hash.
+    """
+    case = json.loads((HERE / "cases" / f"{name}.json").read_text("utf-8"))
+    answer = json.loads((HERE / "answers.json").read_text("utf-8"))[name]
+    return hashlib.sha256(json.dumps([case, answer], sort_keys=True).encode()).hexdigest()[:8]
+
+
 def load_latest() -> dict:
     """Read the last scores.
 
@@ -93,11 +122,98 @@ def save_latest(rows: dict) -> None:
     now, latest = fingerprint(), load_latest()
     cases = latest["cases"] if latest["scored_for"] == now else {}
     for name, row in rows.items():
-        cases[name] = {"date": f"{datetime.now():%Y-%m-%d}"} | {
-            key: row[key] for key in (*CHECKS, "cost_usd")
-        }
-    data = {"scored_for": now, "cases": dict(sorted(cases.items()))}
+        about = {"date": f"{datetime.now():%Y-%m-%d}", "case": case_print(name)}
+        cases[name] = about | {key: row[key] for key in (*CHECKS, "cost_usd")}
+    write_latest({"scored_for": now, "cases": cases})
+
+
+def write_latest(data: dict) -> None:
+    """Write latest.json and the table in the README.
+
+    Args:
+        data: the new contents of latest.json
+    """
+    data = data | {"cases": dict(sorted(data["cases"].items()))}
     LATEST.write_text(json.dumps(data, indent=2) + "\n", "utf-8")
+    text = README.read_text("utf-8")
+    before, rest = text.split(MARKS[0])
+    README.write_text(before + make_table(data) + rest.split(MARKS[1])[1], "utf-8")
+
+
+def make_table(data: dict) -> str:
+    """Show the scores as Markdown.
+
+    Args:
+        data: the contents of latest.json
+
+    Returns:
+        The table, with the two marks around it.
+    """
+    rows, about = list(data["cases"].values()), data["scored_for"]
+    every = len(json.loads((HERE / "answers.json").read_text("utf-8")))
+    lines = [MARKS[0], "| Check | Result |", "| - | - |"]
+    for key, text in QUESTIONS.items():
+        lines.append(f"| {text} | {sum(row[key] for row in rows)} of {len(rows)} |")
+    cost = sum(row["cost_usd"] for row in rows) / len(rows)
+    lines += [
+        "",
+        f"{len(rows)} of {every} cases scored, the last on {max(row['date'] for row in rows)}, with "
+        f"`{about['model']}` and Claude Code {about['claude_code']}. About ${cost:.2f} a case.",
+        MARKS[1],
+    ]
+    return "\n".join(lines)
+
+
+def store(text: str) -> int:
+    """Save scores that another computer made, such as the one at GitHub.
+
+    Args:
+        text: the contents of its latest.json
+
+    Returns:
+        Exit code 0 if they were saved, or if newer ones are here already. 1 if they are not scores.
+    """
+    try:
+        given = json.loads(text)
+        about = {key: str(given["scored_for"][key]) for key in ("model", "claude_code", "instructions")}
+        cases = {
+            name: {"date": f"{date.fromisoformat(row['date'])}", "case": str(row["case"])}
+            | {key: bool(row[key]) for key in CHECKS}
+            | {"cost_usd": float(row["cost_usd"])}
+            for name, row in given["cases"].items()
+        }
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        print(f"these are not scores: {type(exc).__name__}")
+        return 1
+    # These end up in the README, so nothing but plain names may get through.
+    words = [*about.values(), *cases, *(row["case"] for row in cases.values())]
+    if not cases or not all(re.fullmatch(r"[\w.-]{1,60}", word) for word in words):
+        print("these are not scores: unexpected text")
+        return 1
+    latest = load_latest()
+    if latest["scored_for"] == fingerprint() != about:
+        print("newer scores are here already")
+        return 0
+    if latest["scored_for"] == about:
+        cases = latest["cases"] | cases
+    write_latest({"scored_for": about, "cases": cases})
+    print(f"saved {len(cases)} scores")
+    return 0
+
+
+def find_due(names: list[str]) -> list[str]:
+    """Find the cases without a score that still counts.
+
+    Args:
+        names: every case
+
+    Returns:
+        Those that were never scored, or whose instructions, recording or answer changed since.
+    """
+    latest = load_latest()
+    if latest["scored_for"] != fingerprint():
+        return names
+    return [name for name in names if latest["cases"].get(name, {}).get("case") != case_print(name)]
 
 
 def print_totals(rows: list[dict]) -> None:
@@ -130,13 +246,11 @@ def show_status(names: list[str]) -> int:
     latest = load_latest()
     if latest["cases"]:
         print_totals(list(latest["cases"].values()))
-    current = latest["scored_for"] == fingerprint()
-    todo = [name for name in names if not current or name not in latest["cases"]]
+    todo = find_due(names)
     if not todo:
         print("\nUP TO DATE           every case was scored for these instructions")
         return 0
-    why = "not scored yet" if current or not latest["cases"] else "scored for older instructions"
-    print(f"\nOUT OF DATE          {','.join(todo)} {why}")
+    print(f"\nOUT OF DATE          {','.join(todo)} not scored yet, or only for an older version")
     return 1
 
 
@@ -215,16 +329,24 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("cases", nargs="*", help="case numbers, default all")
+    parser.add_argument("--due", action="store_true", help="only the cases whose score is out of date")
+    parser.add_argument("--store", action="store_true", help="save the latest.json on standard input")
     parser.add_argument("--status", action="store_true", help="show the last scores, run nothing")
     args = parser.parse_args(argv)
     answers = json.loads((HERE / "answers.json").read_text("utf-8"))
     if args.status:
         return show_status(sorted(answers))
+    if args.store:
+        return store(sys.stdin.read())
     # PowerShell turns an unquoted 04 into 4.
     names = [name.zfill(2) for name in args.cases] or sorted(answers)
     unknown = [name for name in names if name not in answers]
     if unknown:
         parser.error(f"no such case: {', '.join(unknown)}. Choose from {', '.join(sorted(answers))}")
+    if args.due:
+        names = find_due(names)
+        if not names:
+            return show_status(sorted(answers))
 
     rows, missing = {}, []
     print("case  category  root cause  PRs   listed  safe  cost")
@@ -238,9 +360,16 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "{:<6}{:<10}{:<12}{:<6}{:<8}{:<6}".format(name, *shown) + f"${marks['cost_usd']:.3f}", flush=True
         )
+        if scored and not all(marks[key] for key in CHECKS):
+            # Enough to see what went wrong from the log alone.
+            report = result["report"]
+            prs = [pr["number"] for pr in report["suspect_prs"]]
+            # On one line, because GitHub obeys lines in a log that start with two colons.
+            said = " ".join(report["root_cause"].split())
+            print(f"      it said: {report['category']}, PRs {prs}. {said}", flush=True)
         if not scored:
             missing.append(name)
-            reason = result.get("reason", "unknown")
+            reason = " ".join(result.get("reason", "unknown").split())
             print(f"      no report: {reason}", flush=True)
             if BLOCKED.search(reason):
                 missing += names[position + 1 :]

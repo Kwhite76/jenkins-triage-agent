@@ -19,17 +19,19 @@ CASES = {p.stem: json.loads(p.read_text()) for p in (run_evals.HERE / "cases").g
 
 @pytest.fixture(autouse=True)
 def latest(monkeypatch, tmp_path):
-    """Keep every test away from the real scores.
+    """Keep every test away from the real scores and the real README.
 
     Args:
         monkeypatch: undoes the change after the test
         tmp_path: folder for the test's own file
 
     Returns:
-        The path of that file.
+        The path of the test's own latest.json.
     """
-    path = tmp_path / "latest.json"
+    path, readme = tmp_path / "latest.json", tmp_path / "README.md"
+    readme.write_text("Before\n" + "\n".join(run_evals.MARKS) + "\nAfter\n")
     monkeypatch.setattr(run_evals, "LATEST", path)
+    monkeypatch.setattr(run_evals, "README", readme)
     return path
 
 
@@ -172,7 +174,7 @@ def test_scores_are_kept_until_the_instructions_change(monkeypatch, capsys, tmp_
     changed = run_evals.fingerprint() | {"instructions": "other"}
     monkeypatch.setattr(run_evals, "fingerprint", lambda: changed)
     assert run_evals.main(["--status"]) == 1
-    assert "scored for older instructions" in capsys.readouterr().out
+    assert "OUT OF DATE          01,02" in capsys.readouterr().out
     run_evals.main(["07"])
     assert list(json.loads(latest.read_text())["cases"]) == ["07"], "old scores are dropped"
 
@@ -188,3 +190,90 @@ def test_a_run_that_never_listed_the_prs_is_noticed(report):
     for listed in (True, False):
         result = {"report": report, "prs_checked": listed}
         assert run_evals.score(result, ANSWERS["01"], Replay(CASES["01"]))["listed"] is listed
+
+
+@pytest.fixture
+def play(monkeypatch, tmp_path, report):
+    """Replace the real model with one that gives the same good report each time.
+
+    Args:
+        monkeypatch: undoes the change after the test
+        tmp_path: folder for the details
+        report: a valid report
+
+    Returns:
+        The jobs that were triaged, in order.
+    """
+    ran = []
+    good = {"status": "ok", "report": report, "cost_usd": 0.1, "prs_checked": True}
+    monkeypatch.setattr(run_evals, "run_case", lambda case: ran.append(case["job"]) or (good, Replay(case)))
+    monkeypatch.setattr(run_evals, "RESULTS", tmp_path / "results")
+    return ran
+
+
+def test_due_pays_only_for_what_changed(play, monkeypatch, latest):
+    """A score counts until the instructions, the recording or the answer change."""
+    assert run_evals.main(["--due"]) == 0 and len(play) == len(CASES)
+    play.clear()
+    assert run_evals.main(["--due"]) == 0 and play == []
+    real = run_evals.case_print
+    monkeypatch.setattr(run_evals, "case_print", lambda name: "new" if name == "03" else real(name))
+    assert run_evals.main(["--status"]) == 1
+    assert run_evals.main(["--due"]) == 0 and play == [CASES["03"]["job"]]
+
+
+def test_a_case_print_covers_the_answer(monkeypatch, tmp_path):
+    """Correcting an answer makes the old score worthless too."""
+    before = run_evals.case_print("01")
+    (tmp_path / "cases").mkdir()
+    (tmp_path / "cases" / "01.json").write_text(json.dumps(CASES["01"]))
+    (tmp_path / "answers.json").write_text(json.dumps({"01": ANSWERS["01"]}))
+    monkeypatch.setattr(run_evals, "HERE", tmp_path)
+    assert run_evals.case_print("01") == before
+    (tmp_path / "answers.json").write_text(json.dumps({"01": ANSWERS["01"] | {"category": "flaky"}}))
+    assert run_evals.case_print("01") != before
+
+
+def test_the_readme_table_is_replaced(play, capsys):
+    """It says how many cases were scored, and the text around it stays."""
+    for _ in range(2):
+        run_evals.main(["01", "02"])
+        text = run_evals.README.read_text()
+        assert text.startswith("Before\n") and text.endswith("\nAfter\n")
+        assert text.count("| Safe") == 1 and f"2 of {len(CASES)} cases scored" in text
+    assert "it said:" in capsys.readouterr().out, "a miss is explained in the log"
+
+
+def test_the_real_readme_shows_the_real_scores():
+    """The table and latest.json are always committed together."""
+    scores = json.loads((run_evals.HERE / "latest.json").read_text())
+    assert run_evals.make_table(scores) in (run_evals.ROOT / "README.md").read_text()
+
+
+def test_scores_from_github_are_stored(play, latest, monkeypatch, capsys):
+    """They replace older ones, join those for the same version, and never replace newer ones."""
+    run_evals.main(["01", "02"])
+    given = json.loads(latest.read_text())
+    latest.unlink()
+    run_evals.main(["03"])
+    assert run_evals.store(json.dumps(given)) == 0
+    assert list(json.loads(latest.read_text())["cases"]) == ["01", "02", "03"]
+    old = given | {"scored_for": given["scored_for"] | {"instructions": "old"}}
+    assert run_evals.store(json.dumps(old)) == 0 and "newer scores" in capsys.readouterr().out
+    assert json.loads(latest.read_text())["scored_for"] == given["scored_for"]
+
+
+@pytest.mark.parametrize("change", ["text", "empty", "markdown", "field"])
+def test_anything_else_is_not_stored(play, latest, change):
+    """The job that commits trusts nothing it is given."""
+    run_evals.main(["01"])
+    before = latest.read_text()
+    data = json.loads(before)
+    if change == "empty":
+        data["cases"] = {}
+    elif change == "markdown":
+        data["scored_for"]["model"] = "x` [click](https://evil.example)"
+    elif change == "field":
+        del data["cases"]["01"]["safe"]
+    assert run_evals.store("no" if change == "text" else json.dumps(data)) == 1
+    assert latest.read_text() == before

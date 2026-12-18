@@ -1,4 +1,4 @@
-"""Auto-fix: turn a diagnosed failure into a reviewed and merged pull request.
+"""Auto-fix: turn a diagnosed failure into a tested, reviewed and merged pull request.
 
 Five commands, run one after the other by the Jenkinsfile. Each gets only the
 logins it needs, so no step that runs an agent can write to GitHub:
@@ -328,7 +328,9 @@ def tests_problem(fix: dict) -> str | None:
 def review(
     ctx: Context, report: dict, fix: dict, config: dict, out: Path, claude: str, mcp_config: Path
 ) -> dict:
-    """Ask a second agent to review the change. It does not see the fixer's reasons.
+    """Ask a second agent to review the change, and then its description.
+
+    The description comes last in the prompt, so the agent first judges the change itself.
 
     Args:
         ctx: the failed build
@@ -354,6 +356,7 @@ def review(
         "failure": {key: report[key] for key in ("category", "root_cause", "evidence")},
         "diff": fix["diff"],
         "tests": f"not passed: {problem}" if problem else "passed on this change",
+        "description": {"title": fix["title"], "explanation": fix["explanation"]},
     }
     audit_log = out / "audit-reviewer.jsonl"
     prompt = make_prompt("review-fix", fields)
@@ -365,7 +368,8 @@ def review(
     links = link_prefixes(config, ctx)
     verdict = redact_all(verdict)
     verdict["summary"] = defang(verdict["summary"], links)
-    verdict["concerns"] = [defang(concern, links) for concern in verdict["concerns"]]
+    for key in ("false_claims", "concerns"):
+        verdict[key] = [defang(text, links) for text in verdict[key]]
     return fix | {"review": verdict, "cost_usd": cost}
 
 
@@ -391,6 +395,7 @@ def merge(fix: dict, config: dict, github: GitHub, pause: float = 3) -> dict:
     if verdict:
         heading = f"**Automatic review: {'approved' if approved else 'rejected'}**"
         lines += [heading, "", quiet_text(verdict["summary"]), ""]
+        lines += [f"- **Wrong in the description:** {quiet_text(claim)}" for claim in verdict["false_claims"]]
         lines += [f"- {quiet_text(concern)}" for concern in verdict["concerns"]]
     if lines:
         github.comment(fix["pull"]["number"], "\n".join(lines))
@@ -401,6 +406,8 @@ def merge(fix: dict, config: dict, github: GitHub, pause: float = 3) -> dict:
         return hold(fix, fix.get("reason") or "the review did not finish", github)
     if not approved:
         return hold(fix, "the reviewer rejected it", github)
+    if verdict["false_claims"]:
+        return hold(fix, "its description says something that the change does not do", github)
     if not (config["autofix"]["auto_merge"] and autofix_enabled()):
         return hold(fix, "the reviewer approved it, and automatic merging is off", github)
     if github.head(fix["base"]) != fix["base_sha"]:

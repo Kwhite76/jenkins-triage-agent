@@ -15,7 +15,8 @@
       4. Build and start Jenkins at http://127.0.0.1:8090, on this PC only.
       5. Run the demo: a good build, then a pull request with a bug, which is
          merged, fails the build and starts a triage. With auto-fix on, the bug
-         is then fixed by another pull request, and the demo is built once more.
+         is then fixed by another pull request, which is tested, reviewed and
+         merged, and the demo is built once more.
          This uses your Claude plan or API credit, about $0.30 for the triage
          and more for a fix.
 

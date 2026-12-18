@@ -9,6 +9,7 @@ import json
 import re
 
 import pytest
+import yaml
 
 from triage.notify.__main__ import main as notify
 from triage.run import ROOT
@@ -168,6 +169,29 @@ def test_the_automatic_test_run_is_locked_down():
     assert uses and all(re.fullmatch(r"[\w/-]+@[0-9a-f]{40}", action) for action in uses)
 
 
+def test_the_automatic_scoring_is_locked_down():
+    """The job with the Claude login can't change the repo, and the job that can has no login."""
+    path = ROOT / ".github" / "workflows" / "scores.yml"
+    assert "# Layer:" in path.read_text().splitlines()[0]
+    flow = yaml.safe_load(path.read_text())
+    score, save = flow["jobs"]["score"], flow["jobs"]["save"]
+    assert flow["permissions"] == {"contents": "read"} and "permissions" not in score
+    assert save["permissions"] == {"contents": "write"}
+    assert "secrets." in str(score) and "secrets." not in str(save) and "docker" not in str(save)
+    assert flow["concurrency"]["cancel-in-progress"] is False
+    for job in (score, save):
+        for step in job["steps"]:
+            assert re.fullmatch(r"[\w/-]+@[0-9a-f]{40}", step.get("uses", "a@" + "0" * 40))
+            assert "${{" not in step.get("run", ""), "values go in env, never into a command"
+    assert score["steps"][0]["with"]["persist-credentials"] is False
+    # Nothing that costs money comes before the check and the tests.
+    paid = [index for index, step in enumerate(score["steps"]) if "--due" in step.get("run", "")]
+    tests = [index for index, step in enumerate(score["steps"]) if "pytest" in step.get("run", "")]
+    assert len(paid) == 1 and tests[0] < paid[0]
+    for step in score["steps"][2:]:
+        assert "steps.check.outputs.due == 'true'" in step["if"], step["name"]
+
+
 def test_jenkinsfile_stages_are_documented():
     """The Jenkinsfile has a header, and a comment above every stage."""
     lines = (ROOT / "Jenkinsfile").read_text().splitlines()
@@ -264,7 +288,7 @@ def test_the_examples_are_still_what_this_code_makes(monkeypatch, tmp_path, caps
     ):
         assert notify([*argv, *extra]) == 0, capsys.readouterr().err
         made = [path.read_text() for path in tmp_path.iterdir()]
-        assert len(made) == 3 and all(title in text and "PR #5" in text for text in made)
+        assert len(made) == 3 and all(title in text and "PR #7" in text for text in made)
 
 
 def test_every_readme_step_shows_its_layer():

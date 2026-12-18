@@ -3,7 +3,7 @@
   "description": "What the reviewing agent must return.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["verdict", "summary", "concerns"],
+  "required": ["verdict", "summary", "false_claims", "concerns"],
   "properties": {
     "verdict": {
       "type": "string",
@@ -11,6 +11,12 @@
       "description": "Approve means the change is merged at once, if its tests passed"
     },
     "summary": { "type": "string", "minLength": 1, "maxLength": 800, "description": "Why" },
+    "false_claims": {
+      "type": "array",
+      "maxItems": 4,
+      "description": "What the description says the change does, but the diff does not show. Any entry stops the merge",
+      "items": { "type": "string", "minLength": 1, "maxLength": 300 }
+    },
     "concerns": {
       "type": "array",
       "maxItems": 8,

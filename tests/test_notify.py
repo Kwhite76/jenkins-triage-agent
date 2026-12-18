@@ -433,6 +433,10 @@ def test_fix_finished_message(adapter, report):
     assert "Fix needs a person" in text and "rejected it" in text and "Fix merged" not in text
     failed = held | {"tests": FIX["tests"] | {"result": "FAILURE"}}
     assert "Ended as FAILURE" in shown(adapter.build(message.fix_finished(CTX, report, failed)))
+    wrong = held | {"review": FIX["review"] | {"false_claims": ["No docstring changed."]}}
+    assert "Wrong in the description: No docstring" in shown(
+        adapter.build(message.fix_finished(CTX, report, wrong))
+    )
     del held["review"], held["tests"]
     assert "tests did not finish" in shown(adapter.build(message.fix_finished(CTX, report, held)))
     del held["test_job"]
@@ -445,7 +449,7 @@ def test_the_longest_fix_messages_fit(adapter, report, char):
     """The root cause and the links survive, whatever the agents wrote."""
     report["root_cause"], report["summary"] = char * 1500, char * 300
     report["suspect_prs"] *= 5
-    review = {"summary": char * 800, "concerns": [char * 300] * 8}
+    review = {"summary": char * 800, "false_claims": [char * 300] * 4, "concerns": [char * 300] * 8}
     files = {f"{'x' * 200}{n}": "" for n in range(5)}
     long = FIX | {"title": char * 100, "explanation": char * 1000, "files": files, "review": review}
     long["diff"] = f"+{char * 200}\n" * 50
@@ -518,7 +522,7 @@ def test_unchecked_pull_requests_are_admitted(adapter, report):
 
 def test_mentions_are_harmless_in_fix_messages(adapter, report):
     """No mention survives in what the fixing agents wrote."""
-    review = {"summary": MENTIONS, "concerns": [MENTIONS]}
+    review = {"summary": MENTIONS, "false_claims": [MENTIONS], "concerns": [MENTIONS]}
     nasty = FIX | {"title": MENTIONS, "explanation": MENTIONS, "files": {MENTIONS: ""}, "review": review}
     for versions in (
         message.fix_opened(CTX, report, nasty, True),

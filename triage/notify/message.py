@@ -387,7 +387,9 @@ def fix_finished(ctx: Context, report: dict, fix: dict) -> Iterator[list[Section
     else:
         step = "Look at the pull request, then merge or close it."
     for length, summary, diff, count, _ in FIX_SIZES:
-        concerns = [Text(cut(prose(f"Note: {text}"), 300)) for text in review["concerns"][:count]]
+        notes = [f"Wrong in the description: {text}" for text in review.get("false_claims", [])]
+        notes += [f"Note: {text}" for text in review["concerns"]]
+        concerns = [Text(cut(prose(note), 300)) for note in notes[:count]]
         held = Section(
             "Why it was not merged", (Text(cut(prose(fix.get("reason", "")), summary)),), "problem"
         )

@@ -1,0 +1,112 @@
+# Layer: Evals and tests. Keeps the agent's scores up to date.
+#
+# After each push it checks, for free, if a score is out of date: the agents'
+# instructions, the model or a recorded case changed. Only then does it triage
+# those cases with the real model and commit the new scores. All 11 cost about $2.
+#
+# It needs a Claude login, saved once as a secret of this repo. Without one it
+# only gives a warning. Delete the secret to switch it off.
+name: Scores
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time for each branch, so that no case is paid for twice. A run that has started is
+# never stopped, because its cases are already paid for.
+concurrency:
+  group: scores-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Runs the agent. It has the Claude login, and can't change the repo.
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      scores: ${{ steps.result.outputs.scores }}
+    steps:
+      # Pinned to a commit, because a tag can be moved.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The newest commit, also if this run had to wait for another one.
+          ref: ${{ github.ref_name }}
+          persist-credentials: false
+      - name: Check if a score is out of date
+        id: check
+        env:
+          LOGIN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN || secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if python3 -m evals.run_evals --status; then
+            exit 0
+          elif [ -z "$LOGIN" ]; then
+            echo "::warning::The agent's scores are out of date, and no Claude login is saved as a secret. The README says how."
+          else
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build the test container
+        if: steps.check.outputs.due == 'true'
+        run: |
+          version=$(jq --raw-output .claude.version config/triage.json)
+          docker build --build-arg "CLAUDE_VERSION=$version" --file local/Dockerfile --tag tests .
+      # Free. If something is broken, no money is spent on scoring it.
+      - name: Run every test
+        if: steps.check.outputs.due == 'true'
+        run: >-
+          docker run --rm --init --mount "type=bind,source=$PWD,target=/repo,readonly"
+          tests python -m pytest -p no:cacheprovider -q
+      - name: Score what is out of date
+        if: steps.check.outputs.due == 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The runner wants exactly one login.
+          ANTHROPIC_API_KEY: ${{ !secrets.CLAUDE_CODE_OAUTH_TOKEN && secrets.ANTHROPIC_API_KEY || '' }}
+        run: |
+          # The container has its own user, who must be able to save the scores.
+          chmod -R a+rwX evals README.md
+          docker run --rm --init --env CLAUDE_CODE_OAUTH_TOKEN --env ANTHROPIC_API_KEY \
+            --mount "type=bind,source=$PWD,target=/repo" tests python -m evals.run_evals --due
+      # Also after a usage limit, to keep what was scored. The next push does the rest.
+      - name: Pass on the new scores
+        id: result
+        if: ${{ !cancelled() && steps.check.outputs.due == 'true' }}
+        run: |
+          if [ -n "$(git status --porcelain evals/latest.json)" ]; then
+            echo "scores=$(jq --compact-output . evals/latest.json)" >> "$GITHUB_OUTPUT"
+            jq --raw-output '.cases | to_entries[] | select([.value.category, .value.root_cause, .value.prs,
+              .value.listed, .value.safe] | all | not) | "::warning::Case \(.key) got something wrong."' evals/latest.json
+          fi
+
+  # Commits the scores. It can change the repo, so it runs no agent and has no Claude login.
+  save:
+    needs: score
+    if: ${{ !cancelled() && needs.score.outputs.scores != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Commit the new scores
+        env:
+          SCORES: ${{ needs.score.outputs.scores }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Start again from the newest commit if someone pushed in between.
+          for attempt in 1 2 3; do
+            printf '%s' "$SCORES" | python3 -m evals.run_evals --store
+            git diff --quiet && exit 0
+            git commit --all --message "Update the agent's scores"
+            git push origin "HEAD:$BRANCH" && exit 0
+            git fetch origin "$BRANCH"
+            git reset --hard FETCH_HEAD
+          done
+          exit 1
