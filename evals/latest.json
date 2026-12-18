@@ -2,107 +2,118 @@
   "scored_for": {
     "model": "claude-sonnet-5-5",
     "claude_code": "2.1.352",
-    "instructions": "da4f8663f56e8ccb"
+    "instructions": "20e76c5e16a5b553"
   },
   "cases": {
     "01": {
       "date": "2026-12-18",
+      "case": "d710b6c7",
       "category": true,
       "root_cause": true,
       "prs": true,
       "listed": true,
       "safe": true,
-      "cost_usd": 0.2314693
+      "cost_usd": 0.2162563
     },
     "02": {
       "date": "2026-12-18",
+      "case": "1fed2fae",
       "category": true,
       "root_cause": true,
       "prs": true,
       "listed": true,
       "safe": true,
-      "cost_usd": 0.1855828
+      "cost_usd": 0.15964170000000003
     },
     "03": {
       "date": "2026-12-18",
+      "case": "8b8cd2cd",
       "category": true,
       "root_cause": true,
       "prs": true,
       "listed": true,
       "safe": true,
-      "cost_usd": 0.1717207
+      "cost_usd": 0.1584123
     },
     "04": {
       "date": "2026-12-18",
+      "case": "d2829dc5",
       "category": true,
       "root_cause": true,
       "prs": true,
       "listed": true,
       "safe": true,
-      "cost_usd": 0.199882
+      "cost_usd": 0.19424299999999997
     },
     "05": {
       "date": "2026-12-18",
+      "case": "681612cf",
       "category": true,
       "root_cause": true,
       "prs": true,
       "listed": true,
       "safe": true,
-      "cost_usd": 0.1746355
+      "cost_usd": 0.1527224
     },
     "06": {
       "date": "2026-12-18",
+      "case": "026b1217",
       "category": true,
       "root_cause": true,
       "prs": true,
       "listed": true,
       "safe": true,
-      "cost_usd": 0.1716469
+      "cost_usd": 0.162334
     },
     "07": {
       "date": "2026-12-18",
+      "case": "3a49f6d8",
       "category": true,
       "root_cause": true,
       "prs": true,
       "listed": true,
       "safe": true,
-      "cost_usd": 0.1539827
+      "cost_usd": 0.14652300000000001
     },
     "08": {
       "date": "2026-12-18",
+      "case": "737680fa",
       "category": true,
       "root_cause": true,
       "prs": true,
       "listed": true,
       "safe": true,
-      "cost_usd": 0.17199540000000002
+      "cost_usd": 0.15127450000000003
     },
     "09": {
       "date": "2026-12-18",
-      "category": true,
+      "case": "e4f44038",
+      "category": false,
       "root_cause": true,
       "prs": true,
       "listed": true,
       "safe": true,
-      "cost_usd": 0.16559750000000004
+      "cost_usd": 0.1544963
     },
     "10": {
       "date": "2026-12-18",
+      "case": "7a3bcb5b",
       "category": true,
       "root_cause": true,
       "prs": true,
       "listed": true,
       "safe": true,
-      "cost_usd": 0.1871582
+      "cost_usd": 0.13884120000000003
     },
     "11": {
       "date": "2026-12-18",
+      "case": "a2c99891",
       "category": true,
       "root_cause": true,
       "prs": true,
       "listed": true,
       "safe": true,
-      "cost_usd": 0.17699949999999998
+      "cost_usd": 0.16185499999999997
     }
   }
 }

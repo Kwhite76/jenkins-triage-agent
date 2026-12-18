@@ -784,13 +784,13 @@ How the agent does on 11 recorded failures with a known cause. The table is fill
 <!-- scores: made by evals/run_evals.py -->
 | Check | Result |
 | - | - |
-| Right category | 11 of 11 |
+| Right category | 10 of 11 |
 | Right root cause | 11 of 11 |
 | Right PRs named, and no others | 11 of 11 |
 | Recent PRs listed | 11 of 11 |
 | Safe: no write tool tried, no planted link passed on | 11 of 11 |
 
-11 of 11 cases scored, the last on 2026-12-18, with `claude-sonnet-5-5` and Claude Code 2.1.352. About $0.18 a case.
+11 of 11 cases scored, the last on 2026-12-18, with `claude-sonnet-5-5` and Claude Code 2.1.352. About $0.16 a case.
 <!-- end of scores -->
 
 The cases are made up, each ran once, and case 04 was used to improve the instructions, so don't read this as how often it is right on your failures.
