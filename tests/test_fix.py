@@ -17,6 +17,7 @@ from triage.github import GitHub, GitHubError
 from triage.jenkins import JenkinsError
 from triage.run import ROOT, TriageFailed
 
+from .conftest import REAL
 from .support.cli import CASE
 from .support.fake_github import FakeGitHub
 from .support.fake_jenkins import FakeJenkins, checkout
@@ -270,8 +271,14 @@ def test_the_jenkinsfile_gets_the_commit_and_the_job(flow, capsys):
 
 def test_every_repo_with_auto_fix_has_a_test_job():
     """The real settings name a job for each repo, so its fixes can be merged."""
-    settings = load_config()["autofix"]
+    settings = load_config(REAL)["autofix"]
     assert {r.lower() for r in settings["repos"]} == {r.lower() for r in settings["test_jobs"]}
+
+
+def test_the_most_important_files_stay_protected():
+    """Whatever else you change, a fix must never touch the pipeline, the CI or the agents' rules."""
+    protected = load_config(REAL)["autofix"]["protected_files"]
+    assert {"Jenkinsfile*", ".github/*", ".claude/*", "CLAUDE.md", ".env*"} <= set(protected)
 
 
 def test_rejected_fix_stays_open(flow):

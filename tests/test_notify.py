@@ -16,6 +16,8 @@ from triage.notify import adapters, base, message
 from triage.notify.base import Response, SendFailed
 from triage.notify.message import COLORS
 
+from .conftest import REAL
+
 # Every adapter that exists.
 KINDS = sorted(m.name for m in pkgutil.iter_modules(adapters.__path__))
 # The failed build in these tests.
@@ -714,7 +716,7 @@ def test_one_jenkins_can_use_fewer_platforms(notify, report, monkeypatch, capsys
 
 def test_shipped_config_is_consistent():
     """config/triage.json names only targets and adapters that exist."""
-    notify = load_config()["notify"]
+    notify = load_config(REAL)["notify"]
     used = set(notify["default"]).union(*(r["targets"] for r in notify["routes"]))
     assert used <= set(notify["targets"])
     for target in notify["targets"].values():

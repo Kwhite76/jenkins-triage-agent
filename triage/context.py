@@ -12,6 +12,9 @@ from urllib.parse import quote, urlsplit
 # The repo.
 ROOT = Path(__file__).resolve().parent.parent
 
+# The settings. The tests use their own, so that yours can't break them.
+SETTINGS = ROOT / "config" / "triage.json"
+
 # Jenkins forbids most of these in job names already. Being strict here keeps
 # quotes, newlines and shell characters out of the prompt.
 JOB = re.compile(r"[\w .%+=@~-]+(/[\w .%+=@~-]+)*", re.ASCII)
@@ -93,7 +96,7 @@ def load_config(path: Path | None = None) -> dict:
     Returns:
         The settings as a dict.
     """
-    return json.loads((path or ROOT / "config" / "triage.json").read_text("utf-8"))
+    return json.loads((path or SETTINGS).read_text("utf-8"))
 
 
 def link_prefixes(config: dict, ctx: Context) -> tuple[str, ...]:

@@ -1,9 +1,57 @@
 """Shared fixtures: a valid report and a Jenkins-like environment."""
 
 import copy
+import json
 import os
+import tempfile
+from pathlib import Path
 
 import pytest
+
+from triage import context
+
+# The settings of this repo, which everyone changes for their own project.
+REAL = context.SETTINGS
+# What the tests expect instead. Only the model and the version come from the real ones.
+STANDARD = {
+    "claude": {"max_turns": 30, "max_budget_usd": 1.0, "timeout_seconds": 600},
+    "links": {"github_url": "https://github.com"},
+    "dedupe": {"window_hours": 24},
+    "autofix": {
+        "repos": ["acme/shop"],
+        "test_jobs": {"acme/shop": "shop/check"},
+        "categories": ["code", "dependency", "config", "test"],
+        "min_confidence": "medium",
+        "auto_merge": True,
+        "max_files": 5,
+        "max_changed_lines": 150,
+        "max_turns": 20,
+        "max_budget_usd": 0.75,
+        "timeout_seconds": 300,
+        "protected_files": """Jenkinsfile* .github/* .gitlab-ci* .circleci/* azure-pipelines* .claude/*
+            CLAUDE.md CODEOWNERS .git* .env*""".split(),
+        "test_files": """test_* *_test.* *.test.* *.spec.* *Test.java *Tests.java *IT.java
+            test/* tests/* */test/* */tests/* */__tests__/*""".split(),
+    },
+    "notify": {
+        "targets": {
+            f"{kind}-ci": {"type": kind, "credential_id": f"triage-{kind}-webhook"}
+            for kind in ("teams", "slack", "discord")
+        },
+        "default": ["teams-ci", "slack-ci", "discord-ci"],
+        "routes": [],
+    },
+}
+
+
+def use_standard_settings() -> None:
+    """Make every test use STANDARD, before a test file reads the settings."""
+    real = json.loads(REAL.read_text("utf-8"))
+    context.SETTINGS = Path(tempfile.mkdtemp(prefix="triage-tests-")) / "triage.json"
+    context.SETTINGS.write_text(json.dumps({name: real[name] | STANDARD[name] for name in real}))
+
+
+use_standard_settings()
 
 # Cleared first, so a developer's own settings can't change a test.
 SECRET_VARS = (

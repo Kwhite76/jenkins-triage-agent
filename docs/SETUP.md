@@ -4,6 +4,8 @@
 
 To try it on one PC first, see [Run it locally](LOCAL.md).
 
+Start with **your own copy** of this repo, such as a fork. Your settings are saved in it, and Jenkins runs it from there. A fork of a public repo is public too, so use a private copy if your repo or job names are private.
+
 Do these in order. Each one says which layer it sets up.
 
 <img src="images/jenkins.svg" alt="Layer: Jenkins" width="100%" height="36">
@@ -76,8 +78,10 @@ In `config/triage.json`, remove any platform you don't use from both `targets` a
 
 ## Setup 6: Auto-fix, if you want it
 
+If you don't, empty `autofix.repos` and `autofix.test_jobs` in `config/triage.json`. Otherwise:
+
 1. Create a job that runs the repo's tests on one commit. It needs a string parameter called `COMMIT`, and `$COMMIT` as its branch, with **Lightweight checkout** off. A multibranch job won't work. `demo/shop-check` in `local/jenkins/jenkins.yaml` is an example.
-2. In `config/triage.json`, list the repo under `autofix.repos`, and its job under `autofix.test_jobs`. Without a job, fixes are opened and reviewed but never merged.
+2. In `config/triage.json`, replace the demo repo under `autofix.repos` with yours, and its job under `autofix.test_jobs`. Without a job, fixes are opened and reviewed but never merged.
 
 > [!IMPORTANT]
 > The test job runs code that an agent wrote and no person has read. Run it on a separate node, and give it no credentials that can deploy, publish or write.
@@ -96,8 +100,8 @@ Add your job naming and known flaky tests to `CLAUDE.md`. The agent reads it on 
 
 ## Setup 8: Jobs
 
-1. Create a Pipeline job called `jenkins-triage` that uses the `Jenkinsfile` in this repo. Press **Build Now** once. That run reports a failure, because it has no build to look at, but it teaches Jenkins the job's parameters. Without it, Jenkins drops them from the first real triage.
-2. Add this repo as a shared library called `jenkins-triage`. A folder-level library runs in the Groovy sandbox, which is safer than a global one.
+1. Create a Pipeline job called `jenkins-triage` that uses the `Jenkinsfile` in your copy of this repo. Press **Build Now** once. That run reports a failure, because it has no build to look at, but it teaches Jenkins the job's parameters. Without it, Jenkins drops them from the first real triage.
+2. Add your copy as a shared library called `jenkins-triage`. A folder-level library runs in the Groovy sandbox, which is safer than a global one.
 3. Run `jenkins-triage` by hand with `DRY_RUN` ticked, using a build that failed. The messages are saved in `out/payloads`, and no pull request is opened.
 4. Add the trigger to a failing job:
 

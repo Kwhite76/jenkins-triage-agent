@@ -40,6 +40,28 @@ powershell -ExecutionPolicy Bypass -File local\setup.ps1
 
 This runs every test for free, then asks for your login and triages one recorded failure, for about $0.20. [Run it locally](docs/LOCAL.md) has the steps for Linux and macOS, and a throwaway Jenkins that shows the whole flow with a real failure.
 
+## Use it in your own project
+
+It works with any GitHub repo that Jenkins builds. Your project gets two new pieces of code. Everything else lives in your own copy of this repo and in Jenkins.
+
+1. **Make your own copy.** Fork this repo, because your settings are saved in it.
+2. **Prepare Jenkins.** Add the MCP Server plugin, a node labelled `triage`, a read-only Jenkins user and a read-only GitHub token. Then save those, your Claude login and your webhooks as credentials. ([Setup 1 to 4](docs/SETUP.md#setup-1-plugins-and-node))
+3. **Change the settings** in `config/triage.json`. Keep the chat platforms you use. Under `autofix`, empty `repos` and `test_jobs` to only get messages, which is the best way to start. ([Setup 5 and 6](docs/SETUP.md#setup-5-channels))
+4. **Add two things to Jenkins:** a job called `jenkins-triage` that runs your copy's `Jenkinsfile`, and your copy as a shared library with the same name. ([Setup 8](docs/SETUP.md#setup-8-jobs))
+5. **Add it to your project's `Jenkinsfile`:**
+
+```groovy
+@Library('jenkins-triage') _                // at the top
+
+pipeline {
+    agent any
+    stages { /* your stages, unchanged */ }
+    post { failure { triageFailure() } }    // at the end
+}
+```
+
+**Try it safely first:** run `jenkins-triage` by hand on a build that failed, with `DRY_RUN` ticked. It writes the messages to files and sends nothing. After that, every failed build sends a message, for about $0.15 to $0.40 each. Repeats of the same error within 24 hours are skipped for free.
+
 ## How it works
 
 1. A failed build starts a separate triage job. That job can never change the result of the failed build.

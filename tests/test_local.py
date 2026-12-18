@@ -44,7 +44,7 @@ def test_every_credential_the_job_needs_exists():
 
 
 def test_the_script_offers_every_platform():
-    """Setup asks about each platform in the settings, and saves the one secret Jenkins expects."""
+    """Setup asks about each platform that has an adapter, and saves the one secret Jenkins expects."""
     secrets = {n for n in re.findall(r"Request-Channel -Name '(\w+)'", SCRIPT)}
     kinds = {target["type"] for target in load_config()["notify"]["targets"].values()}
     assert secrets == {f"{kind.upper()}_WEBHOOK" for kind in kinds}

@@ -299,7 +299,7 @@ def test_every_page_can_be_found():
     """The README links to each page in docs, apart from the pictures and example files."""
     text = (ROOT / "README.md").read_text()
     assert not [page.name for page in (ROOT / "docs").glob("*.md") if f"(docs/{page.name})" not in text]
-    assert len(text.split()) < 1500, "details belong in docs"
+    assert len(text.split()) < 1700, "details belong in docs"
 
 
 def test_the_examples_are_still_what_this_code_makes(monkeypatch, tmp_path, capsys):

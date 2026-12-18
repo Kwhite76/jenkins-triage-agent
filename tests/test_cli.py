@@ -278,7 +278,9 @@ def test_a_broken_hook_blocks_every_call(tmp_path, broken):
     settings = repo / "config" / "claude-settings.json"
     settings.write_text(settings.read_text().replace('"timeout": 10', '"timeout": 2'))
     limits = repo / "config" / "triage.json"
-    limits.write_text(limits.read_text().replace('"max_turns": 30', '"max_turns": 3'))
+    config = json.loads(limits.read_text())
+    config["claude"]["max_turns"] = 3
+    limits.write_text(json.dumps(config))
     result, _, replay, _ = run_triage(lambda r: [tool(READ_BUILD[0], **BUILD)], tmp_path, repo)
     assert replay.calls == []
     assert result["status"] == "failed"
