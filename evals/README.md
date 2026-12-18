@@ -23,7 +23,24 @@ python3 -m evals.run_evals --status
 
 This is free. The scores belong to one version of the agents' instructions, model and Claude Code. When any of those change, every score is out of date. When one case or its answer changes, only that score is.
 
-`.github/workflows/scores.yml` scores them again after a push, if a Claude login is saved on GitHub. To do it yourself, use `--due`.
+To score them again yourself, use `--due`.
+
+## Let GitHub keep them up to date
+
+After each push, `.github/workflows/scores.yml` checks if the agents' instructions, the model or a case changed. If so, it runs the tests, triages the cases that changed and commits the new table. All 11 cost about $2, and a push that changes none of that costs nothing.
+
+It needs a Claude login once, as a secret on GitHub. Nobody else's copy of the repo gets it, so each copy needs its own. On Windows, after `local/setup.ps1`:
+
+```powershell
+gh secret set --env-file "$env:LOCALAPPDATA\jenkins-triage\login.env"
+```
+
+On Linux or macOS, the file is `~/.config/jenkins-triage/login.env`.
+
+- **Without the login** it only warns that the scores are out of date. To switch it off, delete the secret.
+- **If it hits a usage limit,** the cases that are done are kept, and the next push does the rest.
+- **After it commits,** run `git pull` before your next push.
+- **Who sees the login:** only the job that runs the agent, which can't change the repo. A second job commits the scores.
 
 ## A case
 

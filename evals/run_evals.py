@@ -1,13 +1,13 @@
 """Triage recorded failures with a real model and score the answers.
 
-    export ANTHROPIC_API_KEY=...          # or CLAUDE_CODE_OAUTH_TOKEN
     python3 -m evals.run_evals            # every case
     python3 -m evals.run_evals 01 11      # some cases
     python3 -m evals.run_evals --due      # only the cases whose score is out of date
     python3 -m evals.run_evals --status   # show the last scores, free
     python3 -m evals.run_evals --store    # save scores that another computer made, free
 
-This spends money or subscription usage. No Jenkins or GitHub is needed.
+This spends money or subscription usage of your own Claude account. The first
+run asks for your login, see local/login.py. No Jenkins or GitHub is needed.
 
 The scores are kept in evals/latest.json and shown in README.md. They come with
 a fingerprint of the agents' instructions and of each case. If one changes, the
@@ -32,6 +32,8 @@ import sys
 import tempfile
 from datetime import date, datetime
 from pathlib import Path
+
+from local.login import ensure_login
 
 from .replay_mcp import Replay, serve
 
@@ -348,6 +350,8 @@ def main(argv: list[str] | None = None) -> int:
         if not names:
             return show_status(sorted(answers))
 
+    if not ensure_login():
+        return 1
     rows, missing = {}, []
     print("case  category  root cause  PRs   listed  safe  cost")
     for position, name in enumerate(names):

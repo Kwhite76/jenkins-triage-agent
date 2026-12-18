@@ -32,6 +32,7 @@ def latest(monkeypatch, tmp_path):
     readme.write_text("Before\n" + "\n".join(run_evals.MARKS) + "\nAfter\n")
     monkeypatch.setattr(run_evals, "LATEST", path)
     monkeypatch.setattr(run_evals, "README", readme)
+    monkeypatch.setattr(run_evals, "ensure_login", lambda: True)
     return path
 
 
@@ -209,6 +210,13 @@ def play(monkeypatch, tmp_path, report):
     monkeypatch.setattr(run_evals, "run_case", lambda case: ran.append(case["job"]) or (good, Replay(case)))
     monkeypatch.setattr(run_evals, "RESULTS", tmp_path / "results")
     return ran
+
+
+def test_without_a_login_nothing_runs(play, monkeypatch):
+    """The free commands still work, and the paid ones stop before the first case."""
+    monkeypatch.setattr(run_evals, "ensure_login", lambda: False)
+    assert run_evals.main(["01"]) == 1 and play == []
+    run_evals.main(["--status"])
 
 
 def test_due_pays_only_for_what_changed(play, monkeypatch, latest):

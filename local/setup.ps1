@@ -52,9 +52,9 @@ $EnvFile = Join-Path $env:LOCALAPPDATA 'jenkins-triage\login.env'
 function Save-Login {
     <#
     .SYNOPSIS
-        Ask how to log in to Claude and save the answer in $EnvFile.
+        Ask for your own Claude login and save it in $EnvFile. Nothing in the repo comes with one.
     #>
-    Write-Host 'How should the agent log in to Claude?'
+    Write-Host 'How should the agent log in to Claude? It uses your own plan or API credit.'
     Write-Host '  1  Claude subscription: sign in now and get a token'
     Write-Host '  2  Claude subscription: I already have a token from "claude setup-token"'
     Write-Host '  3  API key from the Claude Console'

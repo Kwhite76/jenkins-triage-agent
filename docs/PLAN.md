@@ -1,6 +1,6 @@
 # Plan: Jenkins failure triage agent
 
-Status: **approved and built** on 2026-12-17. Setup is in the [README](../README.md).
+Status: **approved and built** on 2026-12-17. Setup is in [SETUP.md](SETUP.md).
 
 Changes made while building:
 
@@ -25,7 +25,9 @@ Changes made while building:
 - **OpenSpec was added**, at the user's request, to plan later changes. Opus plans and Sonnet builds. Its skills are real copies and not links, because Git on Windows turns links into text files.
 - **A hook for the Opus and Sonnet split, and a test run on GitHub, were added** after a check against Anthropic's current guidance. The split was an instruction at first, and an instruction can't guarantee anything. Until then, nothing made sure that the tests were run. The test container also got Groovy, because the pipeline tests were skipped in it.
 - **CLAUDE.md has no repo map**, although the brief asked for one. Anthropic's guidance now says to leave the file layout out, because Claude finds it by itself and every agent pays to read it. The notes for developers moved to `.claude/rules/development.md`, which a triage does not load.
-- **Everything is documented, and `tests/test_docs.py` enforces it.** The README labels every step by layer.
+- **Everything is documented, and `tests/test_docs.py` enforces it.** [STEPS.md](STEPS.md) labels every step by layer.
+- **The README was split up** before the repo became public. The steps, setup and examples are now pages in `docs`.
+- **`local/login.py` was added**, at the user's request, so that everyone who downloads this is asked for their own Claude login. On Windows, `setup.ps1` did that already.
 
 The rest of this file is the plan as approved.
 

@@ -237,7 +237,8 @@ function Request-AutoFix {
     param([string]$FullName)
     if ((Test-Secret 'AUTOFIX') -and -not ($NewSecrets -or $NewAutoFix)) { return }
     if (@($settings.autofix.repos) -notcontains $FullName) {
-        Write-Host "Auto-fix is off, because $FullName is not under autofix.repos in config\triage.json."
+        Write-Host "Auto-fix is off, because $FullName is not in config\triage.json."
+        Write-Host 'To use it, put that name under autofix.repos and autofix.test_jobs, commit, and add -NewAutoFix.'
         Save-Secret 'GITHUB_WRITE_TOKEN' ''
         Save-Secret 'AUTOFIX' 'false'
         return

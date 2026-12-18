@@ -26,6 +26,8 @@ GROOVY = [
     ROOT / "Jenkinsfile",
     ROOT / "local" / "jenkins" / "init.groovy",
 ]
+# Every page that people read.
+PAGES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md")), *ROOT.glob("*/README.md")]
 
 
 def name_of(path):
@@ -252,9 +254,23 @@ def test_schema_fields_are_documented():
         assert not list(check(json.loads(path.read_text()), f"{path.name} ")), path.name
 
 
-def test_readme_covers_every_part():
-    """The README names every code, agent and config file, and its images and links exist."""
-    text = (ROOT / "README.md").read_text()
+def anchors(path):
+    """List what a link can jump to in a page.
+
+    Args:
+        path: a Markdown file
+
+    Returns:
+        The anchor of each heading, as GitHub makes them.
+    """
+    text = re.sub(r"```.*?```", "", path.read_text(), flags=re.DOTALL)
+    headings = re.findall(r"^#+ (.+)$", text, re.MULTILINE)
+    return {re.sub(r"[^\w\- ]", "", h.lower()).strip().replace(" ", "-") for h in headings}
+
+
+def test_every_part_is_listed():
+    """docs/DEVELOPMENT.md names every code, agent and config file."""
+    text = (ROOT / "docs" / "DEVELOPMENT.md").read_text()
     skip = {"tests", "demo-repo", "demo-bug"}
     code = [p for p in PYTHON if p.name != "__init__.py" and not skip & set(p.relative_to(ROOT).parts)]
     code += [p for p in (ROOT / "local").glob("*") if p.is_file() and p.name != "__init__.py"]
@@ -265,11 +281,25 @@ def test_readme_covers_every_part():
     code += [*(ROOT / ".claude" / "hooks").glob("*.mjs"), *(ROOT / ".github").rglob("*.yml")]
     code += [ROOT / "Jenkinsfile", ROOT / "CLAUDE.md", GROOVY[0]]
     assert not [name_of(p) for p in code if name_of(p) not in text]
-    links = re.findall(r"\]\((?!https?:|#)([^)#]+)", text) + re.findall(r'src="([^"]+)"', text)
-    assert links and not [link for link in links if not (ROOT / link).exists()]
-    headings = re.findall(r"^#+ (.+)$", text, re.MULTILINE)
-    anchors = {re.sub(r"[^\w\- ]", "", h.lower()).strip().replace(" ", "-") for h in headings}
-    assert not set(re.findall(r"\]\(#([^)]+)\)", text)) - anchors
+
+
+@pytest.mark.parametrize("path", PAGES, ids=name_of)
+def test_links_and_images_exist(path):
+    """Each link in a page leads to a file and a heading that are there."""
+    text = path.read_text()
+    links = re.findall(r"\]\(([^)\s]+)\)", text) + re.findall(r'src="([^"]+)"', text)
+    for link in (link for link in links if not re.match(r"https?:", link)):
+        name, _, anchor = link.partition("#")
+        target = (path.parent / name).resolve() if name else path
+        assert target.exists(), link
+        assert not anchor or anchor in anchors(target), link
+
+
+def test_every_page_can_be_found():
+    """The README links to each page in docs, apart from the pictures and example files."""
+    text = (ROOT / "README.md").read_text()
+    assert not [page.name for page in (ROOT / "docs").glob("*.md") if f"(docs/{page.name})" not in text]
+    assert len(text.split()) < 1500, "details belong in docs"
 
 
 def test_the_examples_are_still_what_this_code_makes(monkeypatch, tmp_path, capsys):
@@ -291,15 +321,16 @@ def test_the_examples_are_still_what_this_code_makes(monkeypatch, tmp_path, caps
         assert len(made) == 3 and all(title in text and "PR #7" in text for text in made)
 
 
-def test_every_readme_step_shows_its_layer():
+def test_every_step_shows_its_layer():
     """Each step has its own colored banner, and it matches the summary table."""
-    text = (ROOT / "README.md").read_text()
+    text = (ROOT / "docs" / "STEPS.md").read_text()
     table = dict(re.findall(r"^\| \[(\d+)\]\(#step-\S+\) \| \S+ (\w+) \|", text, re.MULTILINE))
-    banner = r'<img src="docs/images/(\w+)\.svg"[^>]*>\n\n### '
+    banner = r'<img src="images/(\w+)\.svg"[^>]*>\n\n## '
     steps = dict((n, layer) for layer, n in re.findall(banner + r"Step (\d+):", text))
-    assert len(steps) == text.count("\n### Step ") == 22
+    assert len(steps) == text.count("\n## Step ") == 22
     assert steps == {number: layer.lower() for number, layer in table.items()}
-    assert len(re.findall(banner + "Setup", text)) == text.count("\n### Setup ")
+    setup = (ROOT / "docs" / "SETUP.md").read_text()
+    assert len(re.findall(banner + "Setup", setup)) == setup.count("\n## Setup ") > 0
 
 
 @pytest.mark.parametrize("path", sorted((ROOT / "local").glob("*.ps1")), ids=name_of)

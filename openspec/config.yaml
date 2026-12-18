@@ -1,4 +1,4 @@
-# OpenSpec plans changes to this repo. README.md says how to use it.
+# OpenSpec plans changes to this repo. docs/DEVELOPMENT.md says how to use it.
 # "openspec instructions" passes everything below on to Claude.
 schema: spec-driven
 # The skills are in this repo, not in each person's home folder.
@@ -30,7 +30,7 @@ rules:
     - Written by Opus only. Another model must stop and ask the user to type /openspec-propose.
   tasks:
     - Written by Opus only. Another model must stop and ask the user to type /openspec-propose.
-    - End with running python3 -m pytest, and updating README.md and config/README.md.
+    - End with running python3 -m pytest, and updating README.md, the pages in docs and config/README.md.
 
 operations:
   apply:

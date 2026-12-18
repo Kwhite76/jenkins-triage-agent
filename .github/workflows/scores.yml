@@ -4,8 +4,9 @@
 # instructions, the model or a recorded case changed. Only then does it triage
 # those cases with the real model and commit the new scores. All 11 cost about $2.
 #
-# It needs a Claude login, saved once as a secret of this repo. Without one it
-# only gives a warning. Delete the secret to switch it off.
+# It needs a Claude login, saved once as a secret of this repo. A copy or fork of
+# the repo has none, so everyone uses their own. Without one it only gives a
+# warning. Delete the secret to switch it off.
 name: Scores
 
 on:
@@ -44,7 +45,7 @@ jobs:
           if python3 -m evals.run_evals --status; then
             exit 0
           elif [ -z "$LOGIN" ]; then
-            echo "::warning::The agent's scores are out of date, and no Claude login is saved as a secret. The README says how."
+            echo "::warning::The agent's scores are out of date, and no Claude login is saved as a secret. See evals/README.md."
           else
             echo "due=true" >> "$GITHUB_OUTPUT"
           fi
