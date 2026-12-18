@@ -30,4 +30,4 @@ If a subagent fails, carry on without it, lower the confidence and say what was 
 - `evidence`: strongest first. Each item has a full Jenkins or GitHub link and an exact excerpt of a few lines. Copy whole lines character for character, with no line numbers, notes or summaries of your own: a script removes every line that no tool returned. Say where it came from in `source`. For a log line, use the build URL followed by `console`.
 - `suspect_prs`: only PRs whose change is in the failing code now and touches what the error points to. An empty list is fine.
 - `other_prs`: the recent PRs that change-investigator checked and ruled out, each with its reason, most relevant first. A PR that was already reverted goes here. Never list a PR that nobody opened.
-- `suggested_next_step`: one action a person can take now.
+- `suggested_next_step`: one action a person can take now. Never mention an author or who should be told.

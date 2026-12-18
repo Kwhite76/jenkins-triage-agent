@@ -1,0 +1,73 @@
+{
+  "context": {
+    "job": "demo/shop",
+    "build": 9,
+    "build_url": "http://127.0.0.1:8090/job/demo/job/shop/9/",
+    "repo": "Kwhite76/jenkins-triage-demo",
+    "commit": "001275be89ce776d5050854e01f3a3549678e4f6"
+  },
+  "cost_usd": 0.3677559,
+  "turns": 7,
+  "prs_checked": true,
+  "excerpt_lines_removed": 0,
+  "status": "ok",
+  "report": {
+    "category": "code",
+    "summary": "PR #5 \"Simplify total\" removed the None guard in pricing.py total(), so test_empty_cart_is_free now raises TypeError.",
+    "root_cause": "The merge of PR #5 (commit 001275b) deleted the `if cart[\"items\"] is None: return 0` guard from total() in pricing.py. The test test_empty_cart_is_free calls total({\"items\": None}), so the sum now iterates over None and raises TypeError. Build #8 passed with the guard in place, and #9 is the first build without it. Earlier \"Simplify total\" PRs (#1, #2, #3) removed the same guard and were each followed by a restore commit. A history check suggested flakiness, but each failing build ran a different commit and the verifier tied the failure to the removed guard.",
+    "confidence": "high",
+    "evidence": [
+      {
+        "source": "build 9 console log, traceback",
+        "link": "http://127.0.0.1:8090/job/demo/job/shop/9/console",
+        "excerpt": "ERROR: test_empty_cart_is_free (test_pricing.TotalTest.test_empty_cart_is_free)\nA cart that was never used has None for its items.\n----------------------------------------------------------------------\nTraceback (most recent call last):"
+      },
+      {
+        "source": "build 9 console log, traceback",
+        "link": "http://127.0.0.1:8090/job/demo/job/shop/9/console",
+        "excerpt": "TypeError: 'NoneType' object is not iterable"
+      },
+      {
+        "source": "commit 001275b diff, pricing.py",
+        "link": "https://github.com/Kwhite76/jenkins-triage-demo/commit/001275be89ce776d5050854e01f3a3549678e4f6",
+        "excerpt": "-    if cart[\"items\"] is None:\n-        return 0"
+      }
+    ],
+    "suspect_prs": [
+      {
+        "number": 5,
+        "title": "Simplify total",
+        "url": "https://github.com/Kwhite76/jenkins-triage-demo/pull/5",
+        "file": "pricing.py",
+        "reason": "Deletes the None guard in total(). The test passes {\"items\": None}, so the sum iterates None and raises TypeError. Build #8 passed before it, and #9 is the first build with it."
+      }
+    ],
+    "other_prs": [
+      {
+        "number": 3,
+        "title": "Simplify total",
+        "url": "https://github.com/Kwhite76/jenkins-triage-demo/pull/3",
+        "reason": "Removed the same guard earlier and caused build #6 to fail. The guard was restored before #8 passed, so it is not the cause of #9."
+      },
+      {
+        "number": 4,
+        "title": "Restore the empty cart check in total()",
+        "url": "https://github.com/Kwhite76/jenkins-triage-demo/pull/4",
+        "reason": "Put the guard back. It is a fix, not a cause, and build #8 passed after it."
+      },
+      {
+        "number": 2,
+        "title": "Simplify total",
+        "url": "https://github.com/Kwhite76/jenkins-triage-demo/pull/2",
+        "reason": "Same guard removal, followed by a restore commit. It predates build #8, which passed."
+      },
+      {
+        "number": 1,
+        "title": "Simplify total",
+        "url": "https://github.com/Kwhite76/jenkins-triage-demo/pull/1",
+        "reason": "Same guard removal, followed by a restore commit. It predates build #8, which passed."
+      }
+    ],
+    "suggested_next_step": "Revert PR #5, or restore the `if cart[\"items\"] is None: return 0` guard in pricing.py total()."
+  }
+}

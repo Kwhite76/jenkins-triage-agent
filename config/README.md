@@ -10,7 +10,7 @@ The main settings. Read by the harness and the notifier.
 | - | - |
 | `claude` | How the agent runs |
 | `claude.version` | The Claude Code version that was tested. Any other version is refused |
-| `claude.model` | The model for the main agent and every subagent |
+| `claude.model` | The model for every agent in a triage or a fix. Your own Claude Code sessions here use `.claude/settings.json` instead |
 | `claude.max_turns` | Most turns the main agent may take |
 | `claude.max_budget_usd` | Stop at about this cost per run. It uses Claude Code's own estimate and can be passed slightly |
 | `claude.timeout_seconds` | Kill the run after this long |

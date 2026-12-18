@@ -1,0 +1,41 @@
+# OpenSpec plans changes to this repo. README.md says how to use it.
+# "openspec instructions" passes everything below on to Claude.
+schema: spec-driven
+# The skills are in this repo, not in each person's home folder.
+skillsScope: project
+
+context: |
+  Opus plans and Sonnet builds. Only an Opus model may write or change a proposal, spec,
+  design or task list. Only a Sonnet model may implement tasks, sync specs or archive.
+  If you are the wrong model for the step, change nothing and ask the user to type the
+  command for it. The command picks the model, for that one message only:
+    planning: /openspec-propose, /openspec-update-change or /openspec-explore
+    building: /openspec-apply-change, /openspec-sync-specs or /openspec-archive-change
+  If you ask the user something while planning, tell them to put one of those commands in
+  front of their answer. Ticking off a finished task in tasks.md is part of building.
+
+  The triage agents only read. Never give a step that runs an agent a token that can write.
+  Every safety limit is in code, with a test that fails when it is removed.
+  Add no component or dependency without saying why.
+
+rules:
+  proposal:
+    - Written by Opus only. Another model must stop and ask the user to type /openspec-propose.
+    - Say which layer of README.md each change belongs to, and what is out of scope.
+  specs:
+    - Written by Opus only. Another model must stop and ask the user to type /openspec-propose.
+    - Include what happens when a step fails or an input is hostile.
+  design:
+    - Written by Opus only. Another model must stop and ask the user to type /openspec-propose.
+  tasks:
+    - Written by Opus only. Another model must stop and ask the user to type /openspec-propose.
+    - End with running python3 -m pytest, and updating README.md and config/README.md.
+
+operations:
+  apply:
+    guidance:
+      - Done by Sonnet only. Another model must stop and ask the user to type /openspec-apply-change.
+      - Run python3 -m pytest after each task. tests/test_docs.py fails if anything is undocumented.
+  archive:
+    guidance:
+      - Done by Sonnet only. Another model must stop and ask the user to type /openspec-archive-change.

@@ -19,6 +19,7 @@ Changes made while building:
 - **Auto-fix was added**, at the user's request, after the triage worked. It replaces "diagnose only" for the repos listed under `autofix.repos`. The agents still can't write: they return JSON, and `triage/fix.py`, `triage/change.py` and `triage/github.py` check it and make the change with a separate token. It is three files so that the limits, the GitHub calls and the order of the steps can each be tested alone. The user chose to merge on the reviewer's approval alone, without tests, and to start with the demo repo only.
 - **The agent must list the recent PRs on every run**, at the user's request, with `list_pull_requests`. The report has a new field, `other_prs`, for those it ruled out. The audit log proves that the list was read.
 - **Messages have a large title and a color for each section**, at the user's request. Slack needs its legacy attachments for that.
+- **OpenSpec was added**, at the user's request, to plan later changes. Opus plans and Sonnet builds. Its skills are real copies and not links, because Git on Windows turns links into text files.
 - **Everything is documented, and `tests/test_docs.py` enforces it.** The README labels every step by layer.
 
 The rest of this file is the plan as approved.

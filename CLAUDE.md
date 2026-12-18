@@ -58,6 +58,7 @@ A listed test still needs checking. It can fail for a real reason.
 
 ## Working on this repo
 
+- Plans for changes live in `openspec/`. Opus plans and Sonnet builds, and the model is set only when the user types the command. To plan, ask them to type `/openspec-propose`. To build, ask for `/openspec-apply-change`. Never write a plan or apply one in any other way.
 - Run `python3 -m pytest` before every commit. `tests/test_docs.py` fails if anything is undocumented: Python uses Args, Returns and Raises, Groovy uses Groovydoc, and JSON settings go in `config/README.md`.
 - `config/allowed_tools.json` is the only list of allowed tools. The runner and the hook both read it. Agent files must match it, and a test checks that.
 - No step that runs an agent may hold `AUTOFIX_GITHUB_TOKEN`, the only token that can write. `tests/test_jenkins.py` checks that.

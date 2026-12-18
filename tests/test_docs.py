@@ -10,6 +10,7 @@ import re
 
 import pytest
 
+from triage.notify.__main__ import main as notify
 from triage.run import ROOT
 
 # Folders that hold Python code.
@@ -211,7 +212,9 @@ def test_readme_covers_every_part():
     code = [p for p in PYTHON if p.name != "__init__.py" and not skip & set(p.relative_to(ROOT).parts)]
     code += [p for p in (ROOT / "local").glob("*") if p.is_file() and p.name != "__init__.py"]
     code += [p for p in (ROOT / "local" / "jenkins").glob("*") if p.is_file() and p.name != "__init__.py"]
-    code += [*(ROOT / ".claude").rglob("*.md"), *(ROOT / "config").glob("*.json")]
+    # OpenSpec's own skills are listed as one, because it adds and renames them.
+    code += [p for p in (ROOT / ".claude").rglob("*.md") if "openspec" not in str(p.relative_to(ROOT))]
+    code += [*(ROOT / "config").glob("*.json"), ROOT / ".claude" / "settings.json"]
     code += [ROOT / "Jenkinsfile", ROOT / "CLAUDE.md", GROOVY[0]]
     assert not [name_of(p) for p in code if name_of(p) not in text]
     links = re.findall(r"\]\((?!https?:|#)([^)#]+)", text) + re.findall(r'src="([^"]+)"', text)
@@ -219,6 +222,25 @@ def test_readme_covers_every_part():
     headings = re.findall(r"^#+ (.+)$", text, re.MULTILINE)
     anchors = {re.sub(r"[^\w\- ]", "", h.lower()).strip().replace(" ", "-") for h in headings}
     assert not set(re.findall(r"\]\(#([^)]+)\)", text)) - anchors
+
+
+def test_the_examples_are_still_what_this_code_makes(monkeypatch, tmp_path, capsys):
+    """The example files pass today's checks and make every message for every platform."""
+    folder = ROOT / "docs" / "examples"
+    example = json.loads((folder / "result.json").read_text())
+    context = example["context"]
+    monkeypatch.setenv("JENKINS_URL", context["build_url"].split("job/")[0])
+    monkeypatch.delenv("TRIAGE_TARGETS", raising=False)
+    argv = ["--job", context["job"], "--build", str(context["build"]), "--repo", context["repo"]]
+    argv += ["--result", str(folder / "result.json"), "--dry-run", str(tmp_path)]
+    for extra, title in (
+        (["--fix", "none.json"], "Build failed"),
+        (["--fix", str(folder / "fix.json")], "Fix proposed"),
+        (["--fix", str(folder / "fix.json"), "--outcome"], "Fix merged"),
+    ):
+        assert notify([*argv, *extra]) == 0, capsys.readouterr().err
+        made = [path.read_text() for path in tmp_path.iterdir()]
+        assert len(made) == 3 and all(title in text and "PR #5" in text for text in made)
 
 
 def test_every_readme_step_shows_its_layer():

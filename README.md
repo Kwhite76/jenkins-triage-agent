@@ -9,7 +9,85 @@ The agents only read. Ordinary code checks each proposed change, opens the pull 
 >
 > The whole flow, with auto-fix, has run with a real Jenkins, GitHub, Claude model, Slack and Discord, but only on a small demo failure. See [What is not tested yet](#what-is-not-tested-yet).
 
-**Contents:** [The layers](#the-layers) · [The steps at a glance](#the-steps-at-a-glance) · [Every step](#every-step) · [Setup](#setup) · [Try it without Jenkins](#try-it-without-jenkins) · [Try it with a throwaway Jenkins](#try-it-with-a-throwaway-jenkins) · [Changing things](#changing-things) · [Every file](#every-file) · [What is not tested yet](#what-is-not-tested-yet)
+**Contents:** [What you get](#what-you-get) · [The layers](#the-layers) · [The steps at a glance](#the-steps-at-a-glance) · [Every step](#every-step) · [Setup](#setup) · [Try it without Jenkins](#try-it-without-jenkins) · [Try it with a throwaway Jenkins](#try-it-with-a-throwaway-jenkins) · [Changing things](#changing-things) · [Planning a change with OpenSpec](#planning-a-change-with-openspec) · [Every file](#every-file) · [What is not tested yet](#what-is-not-tested-yet)
+
+## What you get
+
+This is one real run, on 2026-12-17, with the [throwaway Jenkins](#try-it-with-a-throwaway-jenkins). A pull request removed a check for empty carts, so build 9 of `demo/shop` failed. The pictures are drawn from the messages this code builds, so each app will look a little different. One sentence was cut from the next step.
+
+### Example 1: a fix is proposed
+
+Sent as soon as the pull request is open.
+
+<img src="docs/images/example-fix-proposed.png" alt="The Fix proposed message in Discord, Slack and Teams: what happened, why it failed, what changed before it failed, other recent PRs checked, what the fix changes, and the next step" width="100%">
+
+### Example 2: the fix is merged
+
+Sent after the review. A fix that is not merged gets the same message with an orange title and the reason.
+
+<details>
+<summary>Show the message</summary>
+
+<img src="docs/images/example-fix-merged.png" alt="The Fix merged message in Discord, Slack and Teams, with the review and its notes" width="100%">
+
+</details>
+
+### Example 3: a diagnosis without a fix
+
+This is what the same failure looks like when auto-fix is off.
+
+<details>
+<summary>Show the message</summary>
+
+<img src="docs/images/example-build-failed.png" alt="The Build failed message in Discord, Slack and Teams, with the evidence from the log" width="100%">
+
+</details>
+
+### Example 4: the files
+
+Each run saves two files with the Jenkins build. These are the main parts. See the full [result.json](docs/examples/result.json) and [fix.json](docs/examples/fix.json).
+
+```json
+{
+  "status": "ok",
+  "cost_usd": 0.37,
+  "prs_checked": true,
+  "report": {
+    "category": "code",
+    "confidence": "high",
+    "summary": "PR #5 \"Simplify total\" removed the None guard in pricing.py total(), so ...",
+    "suspect_prs": [{ "number": 5, "file": "pricing.py", "reason": "Deletes the None guard in total(). ..." }],
+    "other_prs": [{ "number": 4, "reason": "Put the guard back. It is a fix, not a cause, ..." }]
+  }
+}
+```
+
+```json
+{
+  "status": "merged",
+  "cost_usd": 0.25,
+  "title": "Restore the empty cart check in total()",
+  "changed_lines": 2,
+  "pull": { "number": 6 },
+  "review": { "verdict": "approve", "summary": "... test_empty_cart_is_free now returns 0 and passes ..." }
+}
+```
+
+### Example 5: the Jenkins log
+
+```text
+auto-fix propose: proposed. Restore the empty cart check in total()
+auto-fix open: opened. Restore the empty cart check in total()
+slack-ci: accepted on attempt 1
+discord-ci: accepted on attempt 1
+auto-fix review: opened. Restore the empty cart check in total()
+auto-fix merge: merged. Restore the empty cart check in total()
+slack-ci: accepted on attempt 1
+discord-ci: accepted on attempt 1
+Finished: SUCCESS
+```
+
+Build 10, the first one with the fix, passed.
 
 ## The layers
 
@@ -561,6 +639,42 @@ Any other Jenkins on the PC is left alone. Secrets are saved in `%LOCALAPPDATA%\
 
 Everything must be documented. `tests/test_docs.py` fails if a class, function, setting or file is not.
 
+## Planning a change with OpenSpec
+
+<img src="docs/images/evals.svg" alt="Layer: Evals and tests" width="100%" height="36">
+
+[OpenSpec](https://github.com/Fission-AI/OpenSpec) keeps a written plan for each change to this repo. Nothing in a triage uses it. **Opus writes the plan and Sonnet builds it.**
+
+Install it once. It needs Node.js 22.20 or later:
+
+```bash
+npm install -g @fission-ai/openspec@2.4.1
+```
+
+Then open Claude Code in this folder and type:
+
+| Type | To | Model |
+| - | - | - |
+| `/openspec-explore` | Think something through first | Opus |
+| `/openspec-propose add a PagerDuty adapter` | Write the proposal, specs, design and tasks | Opus |
+| `/openspec-update-change` | Change the plan | Opus |
+| `/openspec-apply-change` | Build it, task by task | Sonnet |
+| `/openspec-sync-specs` | Copy its specs into the main ones | Sonnet |
+| `/openspec-archive-change` | Finish it | Sonnet |
+
+How the models are kept apart:
+
+- Each command names its own model in `.claude/skills/openspec*`. That works only when you type the command, so Claude can't start a planning, building or archiving step itself.
+- A command's model lasts for one message. After that, the session is back on Sonnet, the default in `.claude/settings.json`. **If Opus asks you something, start your answer with the same command.**
+- `openspec/config.yaml` repeats the rule at each step, so the wrong model is told to stop and ask for the right command. This last part is an instruction and not a lock.
+
+> [!NOTE]
+> If you have OpenSpec's skills in your home folder too, Claude Code uses those instead, and they name no model. Look for folders named `openspec-...` in `.claude\skills` in your home folder. The rule in `openspec/config.yaml` still applies to them.
+
+`openspec update` rewrites the skills and drops the model lines. `tests/test_openspec.py` then fails and says what to put back.
+
+The Jenkins agents are separate. They all use the model in `config/triage.json`.
+
 ## Every file
 
 | File | Layer | What it does |
@@ -616,15 +730,19 @@ Everything must be documented. `tests/test_docs.py` fails if a class, function, 
 | `local/jenkins/demo.py` | ⬛ Tests | Builds the demo job, shows the triage and tests a merged fix |
 | `local/jenkins/demo-repo/`, `demo-bug/` | ⬛ Tests | The good version of the demo repo, and the bug |
 | `tests/` | ⬛ Tests | One file for each part |
+| `docs/examples/` | ⬛ Tests | The real output shown under [What you get](#what-you-get) |
+| `openspec/` | ⬛ Development | OpenSpec's settings, and the plans and specs it keeps |
+| `.claude/skills/openspec*/` | ⬛ Development | OpenSpec's commands for Claude Code, with a model for each |
+| `.claude/settings.json` | ⬛ Development | Makes Sonnet the default for your own sessions in this repo |
 
 ## What is not tested yet
 
 - **Accuracy, beyond a first look.** On 2026-12-17 a real model got all 11 recorded failures right, including the prompt injection, at about $0.16 a run. Those cases are synthetic, case 04 was used to improve the instructions, and the recordings have since been made more realistic, so run them again and don't read it as 100%.
 - **Your failures.** Replace the 11 synthetic cases with 10 to 20 real ones.
-- **Auto-fix on more than one bug.** On 2026-12-17 it fixed the demo bug: the pull request was opened, approved and merged for about $0.25, and the next build passed. How often other fixes are right, and how often the reviewer catches a wrong one, is not known.
-- **More than a few live failures.** The [throwaway Jenkins](#try-it-with-a-throwaway-jenkins) has run the demo three times, with the same small bug. Each triage named the right cause for about $0.30. Large logs, multibranch jobs and busy repos have not been tried.
-- **The check of recent PRs with a real model.** The instructions for it are newer than the live runs and the scored evals.
-- **The colored messages on the real platforms, and Teams at all.** They match the documented limits. Slack and Discord have only taken the earlier, plainer version, and nothing has been posted to Teams yet.
+- **Auto-fix on more than one bug.** On 2026-12-17 it fixed the demo bug twice: each pull request was opened, approved and merged for about $0.25, and the next build passed. How often other fixes are right, and how often the reviewer catches a wrong one, is not known.
+- **More than a few live failures.** The [throwaway Jenkins](#try-it-with-a-throwaway-jenkins) has run the demo four times, with the same small bug. Each triage named the right cause for $0.26 to $0.37. Large logs, multibranch jobs and busy repos have not been tried.
+- **The check of recent PRs in a busy repo.** In the demo it named the right PR and ruled out the other four. The scored evals have not been run since it was added.
+- **Teams.** Slack and Discord have taken the colored messages. Teams cards match the documented limits, but nothing has been posted there yet.
 
 Two limits to know about:
 
