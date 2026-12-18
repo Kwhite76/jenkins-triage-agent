@@ -69,6 +69,22 @@ def _defang(text: str, prefixes: tuple[str, ...]) -> str:
     return _URL.sub(swap, text)
 
 
+def check_format(report) -> None:
+    """Check the report against the schema.
+
+    Args:
+        report: the agent's structured output
+
+    Raises:
+        InvalidReport: if it breaks the schema
+    """
+    try:
+        jsonschema.validate(report, load_schema())
+    except jsonschema.ValidationError as exc:
+        where = "/".join(str(p) for p in exc.absolute_path) or "report"
+        raise InvalidReport(f"schema check failed at {where}") from None
+
+
 def validate_report(report, prefixes: tuple[str, ...]) -> dict:
     """Check the report and drop anything that points outside the allowed places.
 
@@ -82,12 +98,7 @@ def validate_report(report, prefixes: tuple[str, ...]) -> dict:
     Raises:
         InvalidReport: if it breaks the schema, or names a cause with no usable evidence
     """
-    try:
-        jsonschema.validate(report, load_schema())
-    except jsonschema.ValidationError as exc:
-        where = "/".join(str(p) for p in exc.absolute_path) or "report"
-        raise InvalidReport(f"schema check failed at {where}") from None
-
+    check_format(report)
     clean = copy.deepcopy(report)
     clean["evidence"] = [
         e for e in clean["evidence"] if e["excerpt"].strip() and is_allowed_link(e["link"], prefixes)
@@ -95,6 +106,9 @@ def validate_report(report, prefixes: tuple[str, ...]) -> dict:
     clean["suspect_prs"] = [p for p in clean["suspect_prs"] if is_allowed_link(p["url"], prefixes)]
     if clean["category"] != "unknown" and not clean["evidence"]:
         raise InvalidReport("a cause was given with no usable evidence")
+    if clean["category"] == "unknown":
+        # "Unknown, high confidence" reads like a contradiction in a chat message.
+        clean["confidence"] = "low"
 
     for key in ("summary", "root_cause", "suggested_next_step"):
         clean[key] = _defang(clean[key], prefixes)

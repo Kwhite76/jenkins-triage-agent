@@ -1,0 +1,9 @@
+# Plugins for the throwaway Jenkins. The newest versions that fit are installed.
+configuration-as-code
+credentials-binding
+git
+job-dsl
+junit
+matrix-auth
+mcp-server
+workflow-aggregator

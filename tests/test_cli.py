@@ -13,6 +13,7 @@ import pytest
 from tests.conftest import REPORT
 from tests.support.cli import copy_repo, run_triage, who
 from tests.support.mock_api import system_text, text, tool, tool_results
+from triage.context import load_config
 from triage.notify.__main__ import main as notify
 
 pytestmark = [
@@ -41,7 +42,10 @@ def final(request, **changes):
         for r in tool_results(request)
         if "url" in json.dumps(r["content"])
     )
-    evidence = [{"source": "build log line 2", "link": f"{url}console", "excerpt": "ERROR: boom"}]
+    # getBuild returns the result, so every test has been shown this word.
+    evidence = [{"source": "build result", "link": url, "excerpt": "FAILURE"}]
+    if "excerpt" in changes:
+        evidence[0]["excerpt"] = changes.pop("excerpt")
     return tool("StructuredOutput", **{**REPORT, "evidence": evidence, **changes})
 
 
@@ -162,7 +166,8 @@ def test_full_triage(tmp_path, monkeypatch):
             return [start("change-investigator"), start("history-checker")]
         if done == 4:
             return [start("verifier")]
-        return [final(request)] if done == 5 else [text("done")]
+        invented = "1: ERROR: boom\nI am certain that PR 7 did it"
+        return [final(request, excerpt=invented)] if done == 5 else [text("done")]
 
     result, audit, replay, _ = run_triage(brain, tmp_path)
     assert result["status"] == "ok", result
@@ -174,6 +179,9 @@ def test_full_triage(tmp_path, monkeypatch):
     assert ("log-analyst", "mcp__jenkins__searchBuildLog") in used(audit)
     assert ("change-investigator", "mcp__jenkins__searchBuildLog") not in used(audit)
     assert replay.last_auth.startswith("Basic ")
+    # A subagent read the log line. The other line is the agent's own words.
+    assert result["report"]["evidence"][0]["excerpt"] == "ERROR: boom"
+    assert result["excerpt_lines_removed"] == 1
 
     # The same result file then makes a message for every platform.
     monkeypatch.setenv("JENKINS_URL", replay.base_url)
@@ -181,7 +189,7 @@ def test_full_triage(tmp_path, monkeypatch):
     argv += ["--result", str(tmp_path / "out" / "result.json"), "--dry-run", str(tmp_path / "payloads")]
     assert notify(argv) == 0
     payloads = [p.read_text() for p in (tmp_path / "payloads").iterdir()]
-    assert len(payloads) == 3
+    assert len(payloads) == len(load_config()["notify"]["default"])
     assert all("ERROR: boom" in p and "Triage failed" not in p for p in payloads)
 
 

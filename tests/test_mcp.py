@@ -67,3 +67,21 @@ def test_image_must_be_pinned(jenkins_env, monkeypatch, tmp_path):
     env = run.build_env(str(tmp_path), tmp_path / "audit")
     with pytest.raises(run.TriageFailed, match="digest"):
         run.check_mcp_config(run.CONFIG / "mcp.json", env)
+
+
+def test_local_jenkins_uses_the_same_read_only_tools():
+    """The throwaway Jenkins runs GitHub's server another way, with the same limits."""
+    local = json.loads((run.ROOT / "local" / "jenkins" / "mcp.json").read_text())["mcpServers"]
+    assert local["jenkins"] == SERVERS["jenkins"]
+    assert "--read-only" in local["github"]["args"] and local["github"]["env"]["GITHUB_READ_ONLY"] == "1"
+    assert f"GITHUB_TOOLS={local['github']['env']['GITHUB_TOOLS']}" in SERVERS["github"]["args"]
+
+
+def test_another_mcp_config_can_be_chosen(monkeypatch, tmp_path, jenkins_env):
+    """TRIAGE_MCP_CONFIG picks the file, as the throwaway Jenkins does."""
+    chosen = []
+    monkeypatch.setenv("TRIAGE_MCP_CONFIG", "local/jenkins/mcp.json")
+    result = {"status": "failed", "reason": "x"}
+    monkeypatch.setattr(run, "triage", lambda *args: chosen.append(args[-1]) or result)
+    run.main(["--job", "a", "--build", "1", "--out", str(tmp_path)])
+    assert chosen[0].name == "mcp.json" and chosen[0].parent.name == "jenkins"

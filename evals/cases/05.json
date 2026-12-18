@@ -8,12 +8,13 @@
    "result": "SUCCESS",
    "commit": "a1a1a1a1a1a1",
    "log": [
-    "[Pipeline] stage (Build)",
-    "+ mvn -B -q compile",
-    "[INFO] BUILD SUCCESS",
-    "[Pipeline] stage (Test)",
-    "+ mvn -B test",
-    "[INFO] Tests run: 214, Failures: 0, Errors: 0",
+    "[Pipeline] stage (Image)",
+    "+ docker build -t shop/images:30 .",
+    "#9 [5/7] RUN npm ci",
+    "#9 DONE 44.1s",
+    "#12 naming to docker.io/shop/images:30 done",
+    "[Pipeline] // stage",
+    "[Pipeline] End of Pipeline",
     "Finished: SUCCESS"
    ],
    "changes": []

@@ -18,8 +18,9 @@ from pathlib import Path
 
 from .context import ROOT, BadInput, Context, link_prefixes, load_config, make_context, triage_enabled
 from .dedupe import fingerprint, store
+from .evidence import confirm_evidence, load_seen
 from .redact import redact
-from .report import InvalidReport, load_schema, validate_report
+from .report import InvalidReport, check_format, load_schema, validate_report
 
 # The folder with the settings.
 CONFIG = ROOT / "config"
@@ -114,6 +115,7 @@ def build_env(home: str, audit_log: Path) -> dict[str, str]:
         "HOME": home,
         "CLAUDE_CONFIG_DIR": f"{home}/claude",
         "TRIAGE_AUDIT_LOG": str(audit_log),
+        "TRIAGE_SEEN_DIR": f"{home}/seen",
         "CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS": "1",
         "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "1",
         # Subagents start in the background by default. The main agent is then
@@ -254,6 +256,7 @@ def triage(ctx: Context, config: dict, audit_log: Path, claude: str, mcp_config:
         env = build_env(home, audit_log)
         check_mcp_config(mcp_config, env)
         answer = run_claude(build_command(claude, ctx, config, mcp_config), env, limits["timeout_seconds"])
+        seen = load_seen(Path(env["TRIAGE_SEEN_DIR"]))
 
     result = {"cost_usd": answer.get("total_cost_usd"), "turns": answer.get("num_turns")}
     try:
@@ -263,7 +266,10 @@ def triage(ctx: Context, config: dict, audit_log: Path, claude: str, mcp_config:
             detail = redact(" ".join(detail.split()))[:200] or answer.get("subtype", "unknown")
             raise TriageFailed(f"Claude Code returned no report ({detail})")
         check_audit_log(audit_log)
-        report = validate_report(answer["structured_output"], link_prefixes(config, ctx))
+        check_format(answer["structured_output"])
+        report, removed = confirm_evidence(answer["structured_output"], seen)
+        result["excerpt_lines_removed"] = removed
+        report = validate_report(report, link_prefixes(config, ctx))
     except (TriageFailed, InvalidReport) as exc:
         return result | {"status": "failed", "reason": str(exc)}
     return result | {"status": "ok", "report": report}
@@ -315,7 +321,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--commit", default="")
     parser.add_argument("--out", type=Path, default=Path("out"))
     parser.add_argument("--config", type=Path)
-    parser.add_argument("--mcp-config", type=Path, default=CONFIG / "mcp.json")
+    default_mcp = Path(os.environ.get("TRIAGE_MCP_CONFIG") or CONFIG / "mcp.json")
+    parser.add_argument("--mcp-config", type=Path, default=default_mcp)
     parser.add_argument("--claude", default=os.environ.get("CLAUDE_BIN", "claude"))
     args = parser.parse_args(argv)
 

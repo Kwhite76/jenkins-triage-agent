@@ -3,9 +3,9 @@
 When a Jenkins job fails, this agent finds the likely cause and reports it to Teams, Slack or Discord. It diagnoses only: it never edits code, pushes, reruns jobs or changes Jenkins.
 
 > [!WARNING]
-> Tried with a real Claude model on recorded failures, but not yet with a live Jenkins or GitHub. See [What is not tested yet](#what-is-not-tested-yet).
+> Tried with a real Claude model on recorded failures. The full run with a live Jenkins and GitHub is set up but not proven yet. See [What is not tested yet](#what-is-not-tested-yet).
 
-**Contents:** [The layers](#the-layers) · [The steps at a glance](#the-steps-at-a-glance) · [Every step](#every-step) · [Setup](#setup) · [Try it without Jenkins](#try-it-without-jenkins) · [Changing things](#changing-things) · [Every file](#every-file) · [What is not tested yet](#what-is-not-tested-yet)
+**Contents:** [The layers](#the-layers) · [The steps at a glance](#the-steps-at-a-glance) · [Every step](#every-step) · [Setup](#setup) · [Try it without Jenkins](#try-it-without-jenkins) · [Try it with a throwaway Jenkins](#try-it-with-a-throwaway-jenkins) · [Changing things](#changing-things) · [Every file](#every-file) · [What is not tested yet](#what-is-not-tested-yet)
 
 ## The layers
 
@@ -161,7 +161,7 @@ Claude Code calls these two scripts around every tool call, whichever agent made
 | Hook | When | What it does |
 | - | - | - |
 | `.claude/hooks/allowlist.py` | Before | Refuses any tool that is not on that agent's list |
-| `.claude/hooks/audit.py` | After | Writes the time, agent, tool and arguments to the audit log, without secrets |
+| `.claude/hooks/audit.py` | After | Writes the time, agent, tool and arguments to the audit log, without secrets. Also saves what the tool returned, for step 13 |
 
 - **Files:** the two above, `config/allowed_tools.json`, `config/claude-settings.json`
 - **If it goes wrong:** a hook that crashes or hangs **blocks** the call
@@ -225,12 +225,14 @@ The main agent returns a category, root cause, confidence, evidence, likely rela
 The harness treats the answer as untrusted. It is rejected if:
 
 - it doesn't match the format
-- it names a cause without evidence
+- it names a cause without evidence the agent really read
 - the audit log shows the agent never read Jenkins
+
+Every excerpt is compared with what Jenkins and GitHub returned during the run. A line that none of them returned is removed, so the agent can't pass off its own words as evidence.
 
 Links outside your Jenkins and your GitHub owner are removed, so a log line can't plant one.
 
-- **Files:** `triage/report.py`, `triage/run.py`
+- **Files:** `triage/report.py`, `triage/evidence.py`, `triage/run.py`
 - **If it goes wrong:** the channel gets "Triage failed" with the build link
 
 <img src="docs/images/notifier.svg" alt="Layer: Notifier" width="100%" height="36">
@@ -314,6 +316,7 @@ Do these in order. Each one says which layer it sets up.
 | `TRIAGE_CLAUDE_AUTH` | `CLAUDE_CODE_OAUTH_TOKEN` if you use a subscription. Default `ANTHROPIC_API_KEY` |
 | `TRIAGE_JOB_PATH` | Only if the triage job is not called `jenkins-triage` |
 | `TRIAGE_AGENT_LABEL` | Only if the node label is not `triage` |
+| `TRIAGE_MCP_CONFIG` | Only to use another MCP file than `config/mcp.json` |
 | `TRIAGE_STATE_DIR` | Only to move the dedupe file from `~/.jenkins-triage` |
 | `GITHUB_HOST` | Only for GitHub Enterprise Server. Also change `github_url` in `config/triage.json` |
 
@@ -339,7 +342,7 @@ Add your job naming and known flaky tests to `CLAUDE.md`. The agent reads it on 
 
 ### Setup 7: Jobs
 
-1. Create a Pipeline job called `jenkins-triage` that uses the `Jenkinsfile` in this repo.
+1. Create a Pipeline job called `jenkins-triage` that uses the `Jenkinsfile` in this repo. Press **Build Now** once. That run reports a failure, because it has no build to look at, but it teaches Jenkins the job's parameters. Without it, Jenkins drops them from the first real triage.
 2. Add this repo as a shared library called `jenkins-triage`. A folder-level library runs in the Groovy sandbox, which is safer than a global one.
 3. Run `jenkins-triage` by hand with `DRY_RUN` ticked, using a build that failed. The messages are saved in `out/payloads`.
 4. Add the trigger to a failing job:
@@ -379,7 +382,7 @@ powershell -ExecutionPolicy Bypass -File local\setup.ps1
 ```bash
 npm install -g @anthropic-ai/claude-code@2.1.352
 python3 -m venv .venv && . .venv/bin/activate
-pip install -r requirements.txt pytest ruff
+pip install -r requirements.txt pytest pyyaml ruff
 ```
 
 | To do this | Run | Cost |
@@ -391,6 +394,33 @@ pip install -r requirements.txt pytest ruff
 For the last two, set `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, not both. To use a Claude subscription, run `claude setup-token` to get the second one. Runs then count against that person's plan limits.
 
 More in the [evals guide](evals/README.md).
+
+## Try it with a throwaway Jenkins
+
+<img src="docs/images/jenkins.svg" alt="Layer: Jenkins" width="100%" height="36">
+
+This runs the whole flow on a Windows PC: a real job fails, and a real message arrives. Run `local/setup.ps1` first and commit your changes, because Jenkins only sees commits. Then:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File local\jenkins.ps1
+```
+
+| Step | What it does |
+| - | - |
+| 1 | Checks Docker, the GitHub CLI and your commits |
+| 2 | Creates a small private repo, `jenkins-triage-demo`, on your GitHub account |
+| 3 | Asks for a read-only GitHub token and your Discord and Teams webhooks |
+| 4 | Starts Jenkins at `http://127.0.0.1:8090`, for this PC only |
+| 5 | Builds the good version, merges a pull request with a bug, and waits for the triage. Uses Claude |
+
+| Add this | To |
+| - | - |
+| `-NoDemo` | Start Jenkins without running the demo |
+| `-NewSecrets` | Replace the GitHub token and the webhooks |
+| `-Stop` | Stop it and keep its data |
+| `-Reset` | Delete it. Your secrets and the demo repo stay |
+
+Any other Jenkins on the PC is left alone. Secrets are saved in `%LOCALAPPDATA%\jenkins-triage\secrets`, outside the repo, and only the Jenkins controller can read them. Links in the messages work only on this PC.
 
 ## Changing things
 
@@ -415,6 +445,7 @@ Everything must be documented. `tests/test_docs.py` fails if a class, function, 
 | `triage/context.py` | 🟦 Harness | Checks the parameters and builds links |
 | `triage/dedupe.py` | 🟦 Harness | Skips repeats |
 | `triage/report.py` | 🟦 Harness | Checks the agent's answer |
+| `triage/evidence.py` | 🟦 Harness | Checks excerpts against what the agent read |
 | `triage/redact.py` | 🟦 Harness | Removes secrets, for the hooks and the notifier |
 | `config/triage.json` | 🟦 Harness | Main settings |
 | `config/claude-settings.json` | 🟧 Hooks | Turns on the hooks and the refusals |
@@ -439,14 +470,25 @@ Everything must be documented. `tests/test_docs.py` fails if a class, function, 
 | `evals/replay_mcp.py` | ⬛ Evals | Stands in for Jenkins and GitHub |
 | `local/setup.ps1` | ⬛ Tests | First-time setup on Windows |
 | `local/Dockerfile` | ⬛ Tests | The container that setup uses |
+| `local/common.ps1` | ⬛ Tests | Functions that both setup scripts share |
+| `local/jenkins.ps1` | 🟥 Jenkins | Starts the throwaway Jenkins and runs the demo |
+| `local/jenkins/compose.yaml` | 🟥 Jenkins | Its two containers |
+| `local/jenkins/jenkins.yaml` | 🟥 Jenkins | Its users, credentials and jobs |
+| `local/jenkins/init.groovy` | 🟥 Jenkins | Sets its API tokens and connects the triage node |
+| `local/jenkins/plugins.txt` | 🟥 Jenkins | Its plugins |
+| `local/jenkins/controller.Dockerfile` | 🟥 Jenkins | The controller |
+| `local/jenkins/agent.Dockerfile` | 🟥 Jenkins | The triage node |
+| `local/jenkins/start-agent.sh` | 🟥 Jenkins | Connects the node to the controller |
+| `local/jenkins/mcp.json` | 🟩 MCP | The two servers, with GitHub's running without Docker |
+| `local/jenkins/demo.py` | ⬛ Tests | Builds the demo job and shows the triage |
+| `local/jenkins/demo-repo/`, `demo-bug/` | ⬛ Tests | The good version of the demo repo, and the bug |
 | `tests/` | ⬛ Tests | One file for each part |
 
 ## What is not tested yet
 
-- **Accuracy, beyond a first look.** On 2026-12-17 a real model was scored on cases 01 to 06: category 5/6, root cause 6/6, related PRs 6/6, about $0.16 a run. The miss, case 04, led to a fix that has not been scored yet. Cases 07 to 11, including the prompt injection, have not run with a real model.
-- **Your failures.** The 11 eval cases are synthetic. Replace them with 10 to 20 real ones.
-- **A real Jenkins.** The trigger ran on plain Groovy with stand-in steps. The `Jenkinsfile` was only checked for valid Groovy.
-- **Real tool schemas.** The replay server uses the tool names from the Jenkins plugin and GitHub docs, with simplified arguments.
+- **Accuracy, beyond a first look.** On 2026-12-17 a real model got all 11 recorded failures right, including the prompt injection, at about $0.16 a run. Those cases are synthetic, case 04 was used to improve the instructions, and the recordings have since been made more realistic, so run them again and don't read it as 100%.
+- **Your failures.** Replace the 11 synthetic cases with 10 to 20 real ones.
+- **A real Jenkins and GitHub.** The [throwaway Jenkins](#try-it-with-a-throwaway-jenkins) is there to prove this.
 - **How the messages look.** They match the documented limits but were not posted to Teams, Slack or Discord.
 
 Two limits to know about:

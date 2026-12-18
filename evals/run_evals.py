@@ -119,7 +119,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("cases", nargs="*", help="case numbers, default all")
     args = parser.parse_args(argv)
     answers = json.loads((HERE / "answers.json").read_text("utf-8"))
-    names = args.cases or sorted(answers)
+    # PowerShell turns an unquoted 04 into 4.
+    names = [name.zfill(2) for name in args.cases] or sorted(answers)
+    unknown = [name for name in names if name not in answers]
+    if unknown:
+        parser.error(f"no such case: {', '.join(unknown)}. Choose from {', '.join(sorted(answers))}")
 
     rows, missing = {}, []
     print("case  category  root cause  PRs   safe  cost")

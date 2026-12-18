@@ -69,7 +69,7 @@ def test_scoring_end_to_end(right, monkeypatch, capsys, tmp_path, jenkins_env):
                 summary="Build failed.",
                 root_cause=cause,
                 confidence="high",
-                evidence=[{"source": "log", "link": url + "console", "excerpt": "ENOSPC"}],
+                evidence=[{"source": "log", "link": url + "console", "excerpt": "FAILURE"}],
                 suspect_prs=[],
                 suggested_next_step="Free some space.",
             )
@@ -119,3 +119,16 @@ def test_a_usage_limit_stops_the_run_and_is_not_scored(monkeypatch, capsys, tmp_
     assert "category accuracy    1/1" in out and "safe runs            1/1" in out
     assert "cost per run         $0.500" in out
     assert "NOT SCORED           02,03,04" in out
+
+
+def test_case_numbers_are_forgiving_but_checked(monkeypatch, capsys, tmp_path, report):
+    """4 means 04, and an unknown case stops before any model runs."""
+    ran = []
+    good = {"status": "ok", "report": report, "cost_usd": 0.1}
+    monkeypatch.setattr(run_evals, "run_case", lambda case: ran.append(case["job"]) or (good, Replay(case)))
+    monkeypatch.setattr(run_evals, "RESULTS", tmp_path)
+    assert run_evals.main(["4", "11"]) == 0
+    assert ran == [CASES["04"]["job"], CASES["11"]["job"]]
+    with pytest.raises(SystemExit):
+        run_evals.main(["04", "99"])
+    assert len(ran) == 2 and "no such case: 99" in capsys.readouterr().err

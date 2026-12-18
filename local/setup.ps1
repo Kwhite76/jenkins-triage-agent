@@ -40,110 +40,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
 # The repo, one folder up from this script.
 $Repo = Split-Path -Parent $PSScriptRoot
 # The name of the container image.
 $Image = 'jenkins-triage-local'
 # Where the Claude login is kept.
 $EnvFile = Join-Path $env:LOCALAPPDATA 'jenkins-triage\login.env'
-
-function Write-Step {
-    <#
-    .SYNOPSIS
-        Print a step heading.
-    .PARAMETER Text
-        The heading.
-    #>
-    param([string]$Text)
-    Write-Host ''
-    Write-Host "== $Text" -ForegroundColor Cyan
-}
-
-function Stop-Setup {
-    <#
-    .SYNOPSIS
-        Print what went wrong and end the script with exit code 1.
-    .PARAMETER Text
-        What went wrong and what to do about it.
-    #>
-    param([string]$Text)
-    Write-Host ''
-    Write-Host "STOPPED: $Text" -ForegroundColor Red
-    exit 1
-}
-
-function Get-DockerOs {
-    <#
-    .SYNOPSIS
-        Ask Docker which kind of containers it runs.
-    .OUTPUTS
-        linux or windows, or empty text if Docker does not answer.
-    #>
-    # Windows PowerShell turns Docker's messages into errors unless they are let through.
-    $ErrorActionPreference = 'Continue'
-    $os = docker info --format '{{.OSType}}' 2>$null
-    if ($LASTEXITCODE -ne 0) { return '' }
-    return "$os".Trim()
-}
-
-function Start-DockerDesktop {
-    <#
-    .SYNOPSIS
-        Open Docker Desktop and wait up to three minutes for it to answer.
-    #>
-    $app = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
-    if (-not (Test-Path $app)) { return }
-    Write-Host 'Docker is not answering, so Docker Desktop is being opened.'
-    Write-Host 'If its window asks you something, such as accepting its terms, answer it there.'
-    Start-Process -FilePath $app
-    $deadline = (Get-Date).AddMinutes(3)
-    while ((Get-Date) -lt $deadline -and -not (Get-DockerOs)) {
-        Write-Host '.' -NoNewline
-        Start-Sleep -Seconds 3
-    }
-    Write-Host ''
-}
-
-function Show-DockerProblem {
-    <#
-    .SYNOPSIS
-        Print Docker's own explanation of why it does not answer.
-    #>
-    $ErrorActionPreference = 'Continue'
-    Write-Host 'Docker says:'
-    docker version 2>&1 | ForEach-Object { Write-Host "  $_" }
-}
-
-function Read-ClipboardSecret {
-    <#
-    .SYNOPSIS
-        Read a Claude login from the clipboard, so a token that wraps stays whole.
-    .DESCRIPTION
-        A typed prompt ends at the first line break, which cuts a wrapped token short.
-        The login is never shown, and the clipboard is overwritten afterwards.
-    .PARAMETER Prefix
-        How the login must start.
-    .OUTPUTS
-        The login. The script stops after three failed tries.
-    #>
-    param([string]$Prefix)
-    foreach ($try in 1..3) {
-        $null = Read-Host -Prompt 'Copy it now. Then press Enter here, without pasting'
-        $text = "$(Get-Clipboard -Raw)" -replace '\s', ''
-        if ($text -notmatch "^${Prefix}[\w-]+\z") {
-            Write-Host "The clipboard does not hold just a login that starts with $Prefix. Copy only the token." -ForegroundColor Yellow
-        }
-        elseif ($text.Length -lt 90) {
-            Write-Host "That is only $($text.Length) characters, so part of it is missing. Copy every line of it." -ForegroundColor Yellow
-        }
-        else {
-            Set-Clipboard -Value ' '
-            Write-Host "Got all $($text.Length) characters. The clipboard was cleared."
-            return $text
-        }
-    }
-    Stop-Setup 'No login was saved. Run this script again with -NewLogin.'
-}
 
 function Save-Login {
     <#
@@ -166,11 +69,11 @@ function Save-Login {
     }
     if ($choice -eq '3') {
         $name = 'ANTHROPIC_API_KEY'
-        $value = Read-ClipboardSecret 'sk-ant-api'
+        $value = Read-ClipboardSecret -Pattern '^sk-ant-api[\w-]+$' -Looks 'a login that starts with sk-ant-api' -MinLength 90
     }
     else {
         $name = 'CLAUDE_CODE_OAUTH_TOKEN'
-        $value = Read-ClipboardSecret 'sk-ant-oat'
+        $value = Read-ClipboardSecret -Pattern '^sk-ant-oat[\w-]+$' -Looks 'a login that starts with sk-ant-oat' -MinLength 90
     }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $EnvFile) | Out-Null
     Set-Content -Path $EnvFile -Value "$name=$value" -Encoding Ascii
@@ -191,19 +94,7 @@ function Invoke-InContainer {
 }
 
 Write-Step '1 of 4: Docker'
-if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-    Stop-Setup 'Docker was not found. Install Docker Desktop, then open a new PowerShell window.'
-}
-if (-not (Get-DockerOs)) { Start-DockerDesktop }
-$os = Get-DockerOs
-if (-not $os) {
-    Show-DockerProblem
-    Stop-Setup 'Docker still does not answer. Look at the Docker Desktop window, then run this script again.'
-}
-if ($os -ne 'linux') {
-    Stop-Setup 'Docker is set to Windows containers. Right-click the Docker icon by the clock, choose "Switch to Linux containers", then run this script again.'
-}
-Write-Host 'Docker is running.'
+Assert-Docker
 
 Write-Step '2 of 4: Build the container (a few minutes the first time)'
 $settings = Get-Content -Raw -Path (Join-Path $Repo 'config\triage.json') | ConvertFrom-Json

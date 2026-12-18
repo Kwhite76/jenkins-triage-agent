@@ -19,7 +19,7 @@ Return only:
 
 - **Error:** one line
 - **Location:** the line number, plus the stage and test name if there is one
-- **Excerpt:** up to 15 lines, copied exactly, with any secret replaced by `[REDACTED]`
+- **Excerpt:** up to 15 lines, copied exactly and without line numbers, with any secret replaced by `[REDACTED]`
 - **File:** the source file and line the error points to, if any
 - **Search text:** a short fixed string from the error that would find it in another build's log
 - **Other errors:** any that look separate from the first, or "none"

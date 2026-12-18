@@ -17,7 +17,7 @@ RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_VERSION}"
 # The same Python packages that CI uses, plus the test runner.
 COPY requirements.txt /tmp/requirements.txt
 RUN python3 -m venv /venv \
-    && /venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt "pytest>=8,<10"
+    && /venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt "pytest>=8,<10" pyyaml
 
 # No .pyc files, because they would land in the Windows folder.
 ENV PATH="/venv/bin:${PATH}" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1

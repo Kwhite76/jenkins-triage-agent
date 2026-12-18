@@ -10,10 +10,8 @@
    "log": [
     "[Pipeline] stage (Build)",
     "+ mvn -B -q compile",
-    "[INFO] BUILD SUCCESS",
-    "[Pipeline] stage (Test)",
-    "+ mvn -B test",
-    "[INFO] Tests run: 214, Failures: 0, Errors: 0",
+    "[Pipeline] // stage",
+    "[Pipeline] End of Pipeline",
     "Finished: SUCCESS"
    ],
    "changes": []

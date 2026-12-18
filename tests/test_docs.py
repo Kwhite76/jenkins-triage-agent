@@ -13,11 +13,15 @@ import pytest
 from triage.run import ROOT
 
 # Folders that hold Python code.
-FOLDERS = ("triage", "evals", "tests", ".claude")
+FOLDERS = ("triage", "evals", "tests", "local", ".claude")
 # Every Python file.
 PYTHON = sorted(p for folder in FOLDERS for p in (ROOT / folder).rglob("*.py"))
 # Every Groovy file except the Jenkinsfile, which has no methods.
-GROOVY = [ROOT / "vars" / "triageFailure.groovy", ROOT / "tests" / "groovy" / "harness.groovy"]
+GROOVY = [
+    ROOT / "vars" / "triageFailure.groovy",
+    ROOT / "tests" / "groovy" / "harness.groovy",
+    ROOT / "local" / "jenkins" / "init.groovy",
+]
 
 
 def name_of(path):
@@ -201,7 +205,10 @@ def test_schema_fields_are_documented():
 def test_readme_covers_every_part():
     """The README names every code, agent and config file, and its images and links exist."""
     text = (ROOT / "README.md").read_text()
-    code = [p for p in PYTHON if p.name != "__init__.py" and "tests" not in p.relative_to(ROOT).parts]
+    skip = {"tests", "demo-repo", "demo-bug"}
+    code = [p for p in PYTHON if p.name != "__init__.py" and not skip & set(p.relative_to(ROOT).parts)]
+    code += [p for p in (ROOT / "local").glob("*") if p.is_file() and p.name != "__init__.py"]
+    code += [p for p in (ROOT / "local" / "jenkins").glob("*") if p.is_file() and p.name != "__init__.py"]
     code += [*(ROOT / ".claude").rglob("*.md"), *(ROOT / "config").glob("*.json")]
     code += [ROOT / "Jenkinsfile", ROOT / "CLAUDE.md", GROOVY[0]]
     assert not [name_of(p) for p in code if name_of(p) not in text]
@@ -223,19 +230,28 @@ def test_every_readme_step_shows_its_layer():
     assert len(re.findall(banner + "Setup", text)) == text.count("\n### Setup ")
 
 
-def test_local_setup_is_documented():
-    """The setup script, its functions and the Dockerfile say what they do."""
-    script = (ROOT / "local" / "setup.ps1").read_text()
+@pytest.mark.parametrize("path", sorted((ROOT / "local").glob("*.ps1")), ids=name_of)
+def test_powershell_is_documented(path):
+    """Each script and function has help that covers its parameters."""
+    script = path.read_text()
     assert script.isascii(), "Windows PowerShell 5.1 misreads other characters"
     assert script.startswith("<#\n.SYNOPSIS")
-    for name in re.findall(r"^    \[[\w\[\]]+\]\$(\w+)", script.split("\n)\n")[0], re.MULTILINE):
+    header = re.search(r"^param\(\n(.*?)^\)", script, re.MULTILINE | re.DOTALL)
+    for name in re.findall(r"\]\$(\w+)", header.group(1) if header else ""):
         assert f".PARAMETER {name}\n" in script, f"{name} is not described"
     for name, body in re.findall(r"^function ([\w-]+) \{\n(.*?)^\}", script, re.MULTILINE | re.DOTALL):
         assert body.startswith("    <#\n    .SYNOPSIS\n"), f"{name} has no help"
         params = re.search(r"param\((.*)\)\n", body)
         for param in re.findall(r"\]\$(\w+)", params.group(1) if params else ""):
             assert f".PARAMETER {param}\n" in body, f"{name}: {param} is not described"
-    assert (ROOT / "local" / "Dockerfile").read_text().startswith("# Layer:")
+
+
+def test_container_files_name_their_layer():
+    """Dockerfiles, the agent's start script and the YAML files say what they are for."""
+    files = [p for p in (ROOT / "local").rglob("*") if p.suffix in (".yaml", ".sh") or "Dockerfile" in p.name]
+    assert len(files) == 6
+    for path in files:
+        assert "# Layer:" in "\n".join(path.read_text().splitlines()[:3]), name_of(path)
 
 
 def test_the_login_is_kept_outside_the_repo():

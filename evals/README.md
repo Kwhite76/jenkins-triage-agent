@@ -19,7 +19,7 @@ Recorded failures with known causes. They measure how often the agent is right a
 | Field | Meaning |
 | - | - |
 | `job`, `build`, `repo`, `commit` | The failed build |
-| `builds` | Each build by number, with `result`, `commit`, `log` (a list of lines) and `changes`. `tests` and `flaky` are optional |
+| `builds` | Each build by number, with `result`, `commit`, `log` (a list of lines) and `changes`. `tests` and `flaky` are optional, in the format the Jenkins plugin returns |
 | `commits` | Each commit by hash, with `message`, `files`, `patch` and `pullRequest` |
 | `prs` | Each pull request by number, with `title`, `body`, `state`, `files` and `diff` |
 | `files` | Optional file contents by path |

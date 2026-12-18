@@ -9,11 +9,13 @@
    "commit": "a1a1a1a1a1a1",
    "log": [
     "[Pipeline] stage (Build)",
-    "+ mvn -B -q compile",
-    "[INFO] BUILD SUCCESS",
-    "[Pipeline] stage (Test)",
-    "+ mvn -B test",
-    "[INFO] Tests run: 214, Failures: 0, Errors: 0",
+    "+ npm install",
+    "npm warn deprecated glob@7.2.3",
+    "added 1204 packages in 36s",
+    "+ npm run build",
+    "build finished in 12.4s",
+    "[Pipeline] // stage",
+    "[Pipeline] End of Pipeline",
     "Finished: SUCCESS"
    ],
    "changes": []

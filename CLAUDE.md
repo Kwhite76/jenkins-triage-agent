@@ -44,13 +44,14 @@ A listed test still needs checking. It can fail for a real reason.
 | `Jenkinsfile` | The triage job |
 | `triage/run.py` | Runs Claude Code and writes `result.json` |
 | `triage/report.py` | Checks the agent's JSON |
+| `triage/evidence.py` | Checks excerpts against what the agent read |
 | `triage/dedupe.py` | Skips repeats of the same failure |
 | `triage/redact.py` | Removes secrets |
 | `triage/notify/` | Sends the result; one file per platform in `adapters/` |
 | `config/` | Settings, schema, allowlist and MCP servers |
 | `.claude/` | Skill, subagents and hooks |
 | `evals/` | Past failures and scoring |
-| `local/` | First-time setup on Windows, with Docker |
+| `local/` | First-time setup on Windows, and a throwaway Jenkins, with Docker |
 
 ## Working on this repo
 

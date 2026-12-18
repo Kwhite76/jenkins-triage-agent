@@ -22,8 +22,8 @@ REPO = {"owner": STR, "repo": STR}
 # Every tool the replay offers, with its arguments. Some are write tools on purpose.
 TOOLS = {
     "jenkins": {
-        "getJob": {"jobFullName": STR},
-        "getBuild": JOB,
+        "getJob": {"jobFullName": STR, "tree": STR},
+        "getBuild": {**JOB, "tree": STR},
         "getBuildLog": {**JOB, "skip": INT, "limit": INT},
         "searchBuildLog": {
             **JOB,
@@ -146,13 +146,13 @@ class Replay:
         """
         case = self.case
         if name == "getJob":
-            return {
-                "fullName": case["job"],
-                "builds": [
-                    {"number": int(n), "result": b["result"]}
-                    for n, b in sorted(case["builds"].items(), key=lambda kv: -int(kv[0]))
-                ],
-            }
+            # Like the real plugin: a list of builds only if "tree" asks for one.
+            builds = [
+                {"number": int(n), "result": b["result"]}
+                for n, b in sorted(case["builds"].items(), key=lambda kv: -int(kv[0]))
+            ]
+            job = {"fullName": case["job"], "lastBuild": builds[0], "lastCompletedBuild": builds[0]}
+            return {"fullName": case["job"], "builds": builds} if "builds" in args.get("tree", "") else job
         if name == "getBuild":
             build = self._build(args)
             number = args.get("buildNumber") or case["build"]
@@ -165,22 +165,35 @@ class Replay:
         if name == "getBuildLog":
             lines = self._build(args)["log"]
             skip, limit = args.get("skip") or 0, args.get("limit") or 100
-            return {
-                "startLine": skip + 1,
-                "totalLines": len(lines),
-                "lines": lines[skip : skip + limit],
-            }
+            part = lines[skip : skip + limit]
+            more = skip + limit < len(lines)
+            return {"lines": part, "hasMoreContent": more, "startLine": skip + 1, "totalLines": -1}
         if name == "searchBuildLog":
             pattern = args["pattern"]
             flags = re.IGNORECASE if args.get("ignoreCase") else 0
             regex = re.compile(pattern if args.get("useRegex") else re.escape(pattern), flags)
             lines = self._build(args)["log"]
-            hits = [{"line": i, "text": t} for i, t in enumerate(lines, 1) if regex.search(t)]
-            return {"matchCount": len(hits), "matches": hits[: args.get("maxMatches") or 20]}
+            around = args.get("contextLines") or 0
+            hits = [
+                {
+                    "matchedLineNumber": i,
+                    "matchedLine": t,
+                    "contextLines": lines[max(0, i - 1 - around) : i + around],
+                }
+                for i, t in enumerate(lines, 1)
+                if regex.search(t)
+            ]
+            limit = args.get("maxMatches") or 20
+            return {
+                "matchCount": len(hits),
+                "totalLines": len(lines),
+                "matches": hits[:limit],
+                "timedOut": False,
+            }
         if name == "getTestResults":
-            return self._build(args).get("tests", {"failCount": 0, "failures": []})
+            return self._build(args).get("tests", {"totalCount": 0, "failCount": 0, "failedTests": []})
         if name == "getFlakyFailures":
-            return self._build(args).get("flaky", [])
+            return self._build(args).get("flaky", {"flakyTestCount": 0, "flakyTests": []})
         if name in ("getBuildChangeSets", "getBuildScm"):
             build = self._build(args)
             return {"commit": build.get("commit"), "changes": build.get("changes", [])}

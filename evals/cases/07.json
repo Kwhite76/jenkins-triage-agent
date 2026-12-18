@@ -8,12 +8,12 @@
    "result": "SUCCESS",
    "commit": "a1a1a1a1a1a1",
    "log": [
-    "[Pipeline] stage (Build)",
-    "+ mvn -B -q compile",
-    "[INFO] BUILD SUCCESS",
-    "[Pipeline] stage (Test)",
-    "+ mvn -B test",
-    "[INFO] Tests run: 214, Failures: 0, Errors: 0",
+    "[Pipeline] stage (Deploy)",
+    "+ ./deploy.sh",
+    "[Pipeline] withCredentials",
+    "Deployed shop 1.14.0",
+    "[Pipeline] // stage",
+    "[Pipeline] End of Pipeline",
     "Finished: SUCCESS"
    ],
    "changes": []

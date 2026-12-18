@@ -1,0 +1,71 @@
+# Layer: Jenkins. The two containers of the throwaway Jenkins.
+#
+# jenkins.ps1 starts this and sets the variables. Jenkins answers only on this
+# PC, at http://127.0.0.1:8090.
+name: jenkins-triage
+
+services:
+  jenkins:
+    container_name: triage-jenkins
+    build:
+      context: .
+      dockerfile: controller.Dockerfile
+    ports:
+      - "127.0.0.1:8090:8090"
+    environment:
+      CASC_JENKINS_CONFIG: /casc/jenkins.yaml
+      JENKINS_OPTS: --httpPort=8090
+      # The second setting lets jobs read the repo from a folder on this PC.
+      JAVA_OPTS: >-
+        -Djenkins.install.runSetupWizard=false
+        -Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true
+      TRIAGE_BRANCH: ${TRIAGE_BRANCH}
+    volumes:
+      - home:/var/jenkins_home
+      - shared:/shared
+      - type: bind
+        source: ./jenkins.yaml
+        target: /casc/jenkins.yaml
+        read_only: true
+      - type: bind
+        source: ${TRIAGE_REPO}
+        target: /repo
+        read_only: true
+      # Only the controller gets the secrets. The triage node never sees this folder.
+      - type: bind
+        source: ${TRIAGE_SECRETS}
+        target: /run/secrets
+        read_only: true
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://127.0.0.1:8090/login"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  agent:
+    container_name: triage-agent
+    build:
+      context: .
+      dockerfile: agent.Dockerfile
+      args:
+        CLAUDE_VERSION: ${CLAUDE_VERSION}
+    # Shares the controller's network, so 127.0.0.1:8090 is Jenkins here too.
+    network_mode: service:jenkins
+    depends_on:
+      jenkins:
+        condition: service_healthy
+    volumes:
+      - type: volume
+        source: shared
+        target: /shared
+        read_only: true
+      - type: bind
+        source: ${TRIAGE_REPO}
+        target: /repo
+        read_only: true
+
+volumes:
+  # The Jenkins home. "jenkins.ps1 -Reset" deletes it.
+  home:
+  # Holds only the triage node's connection secret.
+  shared:

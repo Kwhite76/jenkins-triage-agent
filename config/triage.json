@@ -18,7 +18,7 @@
       "slack-ci": { "type": "slack", "credential_id": "triage-slack-webhook" },
       "discord-ci": { "type": "discord", "credential_id": "triage-discord-webhook" }
     },
-    "default": ["teams-ci", "slack-ci", "discord-ci"],
+    "default": ["teams-ci", "discord-ci"],
     "routes": []
   }
 }

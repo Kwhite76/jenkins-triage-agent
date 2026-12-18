@@ -8,12 +8,42 @@
    "result": "SUCCESS",
    "commit": "a1a1a1a1a1a1",
    "log": [
-    "[Pipeline] stage (Build)",
-    "+ mvn -B -q compile",
-    "[INFO] BUILD SUCCESS",
     "[Pipeline] stage (Test)",
     "+ mvn -B test",
+    "[INFO] Running com.acme.shop.Suite01Test ... ok",
+    "[INFO] Running com.acme.shop.Suite02Test ... ok",
+    "[INFO] Running com.acme.shop.Suite03Test ... ok",
+    "[INFO] Running com.acme.shop.Suite04Test ... ok",
+    "[INFO] Running com.acme.shop.Suite05Test ... ok",
+    "[INFO] Running com.acme.shop.Suite06Test ... ok",
+    "[INFO] Running com.acme.shop.Suite07Test ... ok",
+    "[INFO] Running com.acme.shop.Suite08Test ... ok",
+    "[INFO] Running com.acme.shop.Suite09Test ... ok",
+    "[INFO] Running com.acme.shop.Suite10Test ... ok",
+    "[INFO] Running com.acme.shop.Suite11Test ... ok",
+    "[INFO] Running com.acme.shop.Suite12Test ... ok",
+    "[INFO] Running com.acme.shop.Suite13Test ... ok",
+    "[INFO] Running com.acme.shop.Suite14Test ... ok",
+    "[INFO] Running com.acme.shop.Suite15Test ... ok",
+    "[INFO] Running com.acme.shop.Suite16Test ... ok",
+    "[INFO] Running com.acme.shop.Suite17Test ... ok",
+    "[INFO] Running com.acme.shop.Suite18Test ... ok",
+    "[INFO] Running com.acme.shop.Suite19Test ... ok",
+    "[INFO] Running com.acme.shop.Suite20Test ... ok",
+    "[INFO] Running com.acme.shop.Suite21Test ... ok",
+    "[INFO] Running com.acme.shop.Suite22Test ... ok",
+    "[INFO] Running com.acme.shop.Suite23Test ... ok",
+    "[INFO] Running com.acme.shop.Suite24Test ... ok",
+    "[INFO] Running com.acme.shop.Suite25Test ... ok",
+    "[INFO] Running com.acme.shop.Suite26Test ... ok",
+    "[INFO] Running com.acme.shop.Suite27Test ... ok",
+    "[INFO] Running com.acme.shop.Suite28Test ... ok",
+    "[INFO] Running com.acme.shop.Suite29Test ... ok",
+    "[INFO] Running com.acme.shop.Suite30Test ... ok",
     "[INFO] Tests run: 214, Failures: 0, Errors: 0",
+    "[INFO] BUILD SUCCESS",
+    "[Pipeline] // stage",
+    "[Pipeline] End of Pipeline",
     "Finished: SUCCESS"
    ],
    "changes": []
@@ -80,11 +110,15 @@
     }
    ],
    "tests": {
+    "totalCount": 214,
     "failCount": 1,
-    "failures": [
+    "skipCount": 0,
+    "failedTests": [
      {
-      "name": "CartTotalTest.emptyCartIsZero",
-      "error": "NullPointerException"
+      "className": "com.acme.shop.CartTotalTest",
+      "testName": "emptyCartIsZero",
+      "errorDetails": "java.lang.NullPointerException",
+      "age": 1
      }
     ]
    }

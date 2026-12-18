@@ -1,5 +1,8 @@
 """PostToolUse hook: append each tool call to the audit log, with secrets removed.
 
+It also saves what Jenkins and GitHub returned, so the harness can check the
+agent's excerpts. That copy is private to the run and deleted when it ends.
+
 One JSON object per line: time, event (used, failed or denied), agent, tool, args.
 """
 
@@ -11,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from triage.evidence import save_seen  # noqa: E402
 from triage.redact import redact_all  # noqa: E402
 
 # Longest argument to keep in the log.
@@ -61,4 +65,7 @@ def record(event: str, call: dict) -> None:
 
 if __name__ == "__main__":
     data = json.load(sys.stdin)
-    record("failed" if data["hook_event_name"] == "PostToolUseFailure" else "used", data)
+    worked = data["hook_event_name"] != "PostToolUseFailure"
+    record("used" if worked else "failed", data)
+    if worked and data["tool_name"].startswith("mcp__") and os.environ.get("TRIAGE_SEEN_DIR"):
+        save_seen(Path(os.environ["TRIAGE_SEEN_DIR"]), data.get("tool_response"))

@@ -1,0 +1,143 @@
+# Layer: Jenkins. Settings of the throwaway Jenkins, read on every start.
+#
+# ${NAME} is filled in from a file in /run/secrets, or from an environment
+# variable set in compose.yaml.
+jenkins:
+  systemMessage: "Throwaway Jenkins for the triage agent. Nothing here is precious."
+  # Nothing runs on the controller itself.
+  numExecutors: 0
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: admin
+          password: "${ADMIN_PASSWORD}"
+        - id: triage-reader
+          password: "${READER_PASSWORD}"
+  authorizationStrategy:
+    globalMatrix:
+      entries:
+        - user:
+            name: admin
+            permissions:
+              - Overall/Administer
+        # The agent's account. It can look, and nothing else.
+        - user:
+            name: triage-reader
+            permissions:
+              - Overall/Read
+              - Job/Read
+              - View/Read
+  nodes:
+    - permanent:
+        name: triage
+        labelString: triage
+        # Two triages or builds at once, at most.
+        numExecutors: 2
+        remoteFS: /home/jenkins/agent
+        launcher:
+          inbound:
+            webSocket: true
+  globalNodeProperties:
+    - envVars:
+        env:
+          # API key or subscription, whichever setup.ps1 saved.
+          - key: TRIAGE_CLAUDE_AUTH
+            value: "${CLAUDE_AUTH}"
+          # Runs GitHub's server as a program, not in Docker.
+          - key: TRIAGE_MCP_CONFIG
+            value: local/jenkins/mcp.json
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - usernamePassword:
+              scope: GLOBAL
+              id: triage-jenkins-reader
+              username: triage-reader
+              password: "${READER_API_TOKEN}"
+          - string:
+              scope: GLOBAL
+              id: triage-github-reader
+              secret: "${GITHUB_TOKEN}"
+          - string:
+              scope: GLOBAL
+              id: triage-claude
+              secret: "${CLAUDE_LOGIN}"
+          - string:
+              scope: GLOBAL
+              id: triage-teams-webhook
+              secret: "${TEAMS_WEBHOOK}"
+          - string:
+              scope: GLOBAL
+              id: triage-discord-webhook
+              secret: "${DISCORD_WEBHOOK}"
+          # Lets the demo job check out its private repo.
+          - usernamePassword:
+              scope: GLOBAL
+              id: demo-github
+              username: x-access-token
+              password: "${GITHUB_TOKEN}"
+
+unclassified:
+  location:
+    # The same address works in the browser and inside the containers.
+    url: http://127.0.0.1:8090/
+  # Untrusted means it runs in the Groovy sandbox, as it should in a real Jenkins.
+  globalUntrustedLibraries:
+    libraries:
+      - name: jenkins-triage
+        defaultVersion: "${TRIAGE_BRANCH}"
+        retriever:
+          modernSCM:
+            scm:
+              git:
+                remote: file:///repo
+
+jobs:
+  - script: |
+      pipelineJob('jenkins-triage') {
+        description('Triages a failed build. Started by triageFailure().')
+        // Declared here too, because Jenkins drops unknown parameters on a job's first run.
+        parameters {
+          stringParam('FAILED_JOB', '', 'Full name of the failed job')
+          stringParam('FAILED_BUILD', '', 'Build number')
+          stringParam('FAILED_REPO', '', 'owner/name, may be empty')
+          stringParam('FAILED_COMMIT', '', 'Commit, may be empty')
+          booleanParam('DRY_RUN', false, 'Write the messages to files, send nothing')
+        }
+        definition {
+          cpsScm {
+            lightweight(false)
+            scriptPath('Jenkinsfile')
+            scm {
+              git {
+                remote { url('file:///repo') }
+                branch('${TRIAGE_BRANCH}')
+              }
+            }
+          }
+        }
+      }
+  - script: |
+      folder('demo')
+  - script: |
+      pipelineJob('demo/shop') {
+        description('Fails on purpose when its repo has a bug.')
+        definition {
+          cpsScm {
+            lightweight(false)
+            scriptPath('Jenkinsfile')
+            scm {
+              git {
+                remote {
+                  url('https://github.com/${DEMO_REPO}.git')
+                  credentials('demo-github')
+                }
+                branch('main')
+              }
+            }
+          }
+        }
+      }

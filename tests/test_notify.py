@@ -418,7 +418,12 @@ def notify(tmp_path, jenkins_env, monkeypatch):
         path = tmp_path / "result.json"
         if result is not None:
             path.write_text(result if isinstance(result, str) else json.dumps(result))
+        # Every platform, whatever the shipped settings use by default.
+        config = load_config()
+        config["notify"]["default"] = list(config["notify"]["targets"])
+        (tmp_path / "triage.json").write_text(json.dumps(config))
         argv = ["--job", "shop/api", "--build", "42", "--repo", "acme/shop", "--result", str(path)]
+        argv += ["--config", str(tmp_path / "triage.json")]
         return cli.main([*argv, *extra]), sent
 
     return call

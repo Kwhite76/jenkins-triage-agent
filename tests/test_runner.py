@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+from tests.conftest import REPORT
 from triage import run
 from triage.context import BadInput, load_config, make_context
 from triage.report import InvalidReport, validate_report
@@ -49,6 +50,9 @@ if "--version" in sys.argv:
     print("{version} (Claude Code)"); sys.exit()
 call = {{"argv": sys.argv, "env": dict(os.environ), "cwd": os.getcwd()}}
 json.dump(call, open({str(tmp_path / "call.json")!r}, "w"))
+os.makedirs(os.environ["TRIAGE_SEEN_DIR"])
+with open(os.environ["TRIAGE_SEEN_DIR"] + "/1.txt", "w") as seen:
+    seen.write({REPORT["evidence"][0]["excerpt"]!r})
 with open(os.environ["TRIAGE_AUDIT_LOG"], "a") as log:
     for entry in {list(audit)!r}:
         log.write(json.dumps(entry) + "\\n")
@@ -307,3 +311,17 @@ def test_links_to_other_sites_are_removed(report):
     assert len(clean["evidence"]) == 1
     assert len(clean["suspect_prs"]) == 1
     assert clean["suggested_next_step"] == "Open hxxps://evil.example/fix or https://github.com/acme/shop"
+
+
+def test_evidence_the_agent_never_read_is_rejected(fake_claude, go, report):
+    """A made-up excerpt can't support a cause, however sure the agent is."""
+    report["evidence"][0]["excerpt"] = "java.lang.OutOfMemoryError"
+    result = go(fake_claude(answer(report)))
+    assert "no usable evidence" in result["reason"]
+    assert result["excerpt_lines_removed"] == 1
+
+
+def test_unknown_is_never_confident(report):
+    """Unknown always goes out with low confidence."""
+    report["category"], report["confidence"] = "unknown", "high"
+    assert validate_report(report, LINKS)["confidence"] == "low"
