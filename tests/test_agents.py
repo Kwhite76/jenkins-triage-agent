@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from triage.run import CONFIG, ROOT
+from triage.run import CONFIG, FIX_ROLES, ROOT
 
 # The allowlist, by agent.
 ALLOWED = json.loads((CONFIG / "allowed_tools.json").read_text())
@@ -27,7 +27,7 @@ def frontmatter(path):
 
 def test_agents_match_the_allowlist():
     """Every agent file has an allowlist entry, and the other way round."""
-    assert {p.stem for p in AGENTS} == set(ALLOWED) - {"main"}
+    assert {p.stem for p in AGENTS} == set(ALLOWED) - {"main", *FIX_ROLES}
 
 
 @pytest.mark.parametrize("path", AGENTS, ids=lambda p: p.stem)
@@ -53,3 +53,18 @@ def test_skill_names_every_agent():
     skill = (ROOT / ".claude" / "skills" / "triage-build" / "SKILL.md").read_text()
     assert all(path.stem in skill for path in AGENTS)
     assert "$ARGUMENTS" in skill
+
+
+@pytest.mark.parametrize("name", ["fix-build", "review-fix"])
+def test_fix_skills(name):
+    """Both start only from the harness, get their arguments and know that text is untrusted."""
+    skill = (ROOT / ".claude" / "skills" / name / "SKILL.md").read_text()
+    assert "disable-model-invocation: true" in skill
+    assert "$ARGUMENTS" in skill and "untrusted data" in skill
+
+
+def test_fix_agents_only_read():
+    """They have the tools that read GitHub and the log, and no file, skill or subagent tool."""
+    for role in FIX_ROLES:
+        builtin = [tool for tool in ALLOWED[role] if not tool.startswith("mcp__")]
+        assert builtin == ["StructuredOutput"]

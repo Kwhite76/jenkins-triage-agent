@@ -19,13 +19,16 @@ class InvalidReport(ValueError):
     """The agent's report can't be used. The message is safe to show."""
 
 
-def load_schema() -> dict:
-    """Read the output schema. The runner also gives it to Claude Code.
+def load_schema(name: str = "output") -> dict:
+    """Read a schema. The runner also gives it to Claude Code.
+
+    Args:
+        name: output for a triage, fix for a proposed fix, or review
 
     Returns:
         The JSON Schema as a dict.
     """
-    return json.loads((ROOT / "config" / "output.schema.json").read_text("utf-8"))
+    return json.loads((ROOT / "config" / f"{name}.schema.json").read_text("utf-8"))
 
 
 def is_allowed_link(url: str, prefixes: tuple[str, ...]) -> bool:
@@ -43,7 +46,7 @@ def is_allowed_link(url: str, prefixes: tuple[str, ...]) -> bool:
     return not climbs and url.lower().startswith(prefixes)
 
 
-def _defang(text: str, prefixes: tuple[str, ...]) -> str:
+def defang(text: str, prefixes: tuple[str, ...]) -> str:
     """Make links to unknown sites unclickable, so a log line can't plant one.
 
     Args:
@@ -69,17 +72,18 @@ def _defang(text: str, prefixes: tuple[str, ...]) -> str:
     return _URL.sub(swap, text)
 
 
-def check_format(report) -> None:
+def check_format(report, name: str = "output") -> None:
     """Check the report against the schema.
 
     Args:
         report: the agent's structured output
+        name: the schema's name, see load_schema
 
     Raises:
         InvalidReport: if it breaks the schema
     """
     try:
-        jsonschema.validate(report, load_schema())
+        jsonschema.validate(report, load_schema(name))
     except jsonschema.ValidationError as exc:
         where = "/".join(str(p) for p in exc.absolute_path) or "report"
         raise InvalidReport(f"schema check failed at {where}") from None
@@ -111,11 +115,11 @@ def validate_report(report, prefixes: tuple[str, ...]) -> dict:
         clean["confidence"] = "low"
 
     for key in ("summary", "root_cause", "suggested_next_step"):
-        clean[key] = _defang(clean[key], prefixes)
+        clean[key] = defang(clean[key], prefixes)
     for item in clean["evidence"]:
-        item["source"] = _defang(item["source"], prefixes)
-        item["excerpt"] = _defang(item["excerpt"], prefixes)
+        item["source"] = defang(item["source"], prefixes)
+        item["excerpt"] = defang(item["excerpt"], prefixes)
     for pr in clean["suspect_prs"]:
         for key in ("title", "file", "reason"):
-            pr[key] = _defang(pr[key], prefixes)
+            pr[key] = defang(pr[key], prefixes)
     return clean

@@ -1,0 +1,21 @@
+{
+  "title": "Review of a fix",
+  "description": "What the reviewing agent must return.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "concerns"],
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["approve", "reject"],
+      "description": "Approve means the change is merged at once"
+    },
+    "summary": { "type": "string", "minLength": 1, "maxLength": 800, "description": "Why" },
+    "concerns": {
+      "type": "array",
+      "maxItems": 8,
+      "description": "Anything a person should know",
+      "items": { "type": "string", "maxLength": 300 }
+    }
+  }
+}

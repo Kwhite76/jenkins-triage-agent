@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Start a throwaway Jenkins and watch a real failure become a chat message.
+    Start a throwaway Jenkins and watch a real failure become a message and a fix.
 
 .DESCRIPTION
     Layer: Jenkins.
@@ -10,11 +10,14 @@
 
       1. Check Docker, GitHub and that your changes are committed.
       2. Create a small private demo repo on your GitHub account, once.
-      3. Ask for the GitHub token and which of Slack, Discord and Teams to use, once.
+      3. Ask for the GitHub token, which of Slack, Discord and Teams to use, and
+         whether fixes may be written and merged, once.
       4. Build and start Jenkins at http://127.0.0.1:8090, on this PC only.
       5. Run the demo: a good build, then a pull request with a bug, which is
-         merged, fails the build and starts a triage. This uses your Claude
-         plan or API credit, about $0.20.
+         merged, fails the build and starts a triage. With auto-fix on, the bug
+         is then fixed by another pull request, and the demo is built once more.
+         This uses your Claude plan or API credit, about $0.30 for the triage
+         and more for a fix.
 
     Your other Jenkins is not touched. Secrets are kept outside the repo, in
     %LOCALAPPDATA%\jenkins-triage\secrets. Logs go to out\jenkins-local.
@@ -25,8 +28,11 @@
 .PARAMETER NewChannels
     Pick the platforms and enter their webhooks again.
 
+.PARAMETER NewAutoFix
+    Answer the auto-fix question again.
+
 .PARAMETER NewSecrets
-    The same, and ask for the GitHub token again too.
+    Ask for everything again: the GitHub tokens, the platforms and auto-fix.
 
 .PARAMETER Stop
     Stop Jenkins and keep its data.
@@ -40,6 +46,7 @@
 param(
     [switch]$NoDemo,
     [switch]$NewChannels,
+    [switch]$NewAutoFix,
     [switch]$NewSecrets,
     [switch]$Stop,
     [switch]$Reset
@@ -219,10 +226,42 @@ function Get-ChosenTargets {
     }
 }
 
+function Request-AutoFix {
+    <#
+    .SYNOPSIS
+        Ask if fixes may be written and merged in the demo repo and, if so, for a token that can write.
+    .PARAMETER FullName
+        owner/name of the demo repo.
+    #>
+    param([string]$FullName)
+    if ((Test-Secret 'AUTOFIX') -and -not ($NewSecrets -or $NewAutoFix)) { return }
+    if (@($settings.autofix.repos) -notcontains $FullName) {
+        Write-Host "Auto-fix is off, because $FullName is not under autofix.repos in config\triage.json."
+        Save-Secret 'GITHUB_WRITE_TOKEN' ''
+        Save-Secret 'AUTOFIX' 'false'
+        return
+    }
+    Write-Host ''
+    Write-Host "AUTO-FIX: after a failure, Claude can open a pull request in $FullName. A second" -ForegroundColor Cyan
+    Write-Host 'agent reviews it and, if it approves, it is merged at once. No tests run before that.'
+    if ("$(Read-Host -Prompt 'Use auto-fix in the demo repo? (y/n)')".Trim() -notmatch '^(y|yes)$') {
+        Save-Secret 'GITHUB_WRITE_TOKEN' ''
+        Save-Secret 'AUTOFIX' 'false'
+        return
+    }
+    Write-Host '  This needs a second token, which can write to the demo repo. No agent ever gets it.'
+    Write-Host '  1. Open https://github.com/settings/personal-access-tokens/new'
+    Write-Host "  2. Repository access: Only select repositories, then only $FullName"
+    Write-Host '  3. Permissions: Contents = Read and write, Pull requests = Read and write'
+    Write-Host '  4. Press Generate token and copy it.'
+    Save-Secret 'GITHUB_WRITE_TOKEN' (Read-ClipboardSecret -Pattern '^github_pat_\w+$' -Looks 'a token that starts with github_pat_' -MinLength 80)
+    Save-Secret 'AUTOFIX' 'true'
+}
+
 function Request-Secrets {
     <#
     .SYNOPSIS
-        Ask for the GitHub token, which platforms to use and their webhooks, and save them.
+        Ask for the GitHub tokens, which platforms to use and their webhooks, and save them.
     .PARAMETER FullName
         owner/name of the demo repo.
     #>
@@ -249,6 +288,8 @@ function Request-Secrets {
     if ($chosen.Count -eq 0) { Stop-Setup 'No platform was picked. Run this script again with -NewChannels and pick at least one.' }
     Save-Secret 'TARGETS' ($chosen -join ',')
     Write-Host "Messages go to: $($chosen -join ', '). To change this, use -NewChannels."
+    Request-AutoFix $FullName
+    Write-Host "Auto-fix: $(Get-Content -Raw -Path (Join-Path $Secrets 'AUTOFIX')). To change this, use -NewAutoFix."
 }
 
 function Save-GeneratedSecrets {
@@ -366,4 +407,4 @@ Invoke-Demo 'FAILURE'
 Save-ContainerLogs
 
 Write-Host ''
-Write-Host 'Done. Look in your channels for the message.' -ForegroundColor Green
+Write-Host 'Done. Look in your channels for the messages.' -ForegroundColor Green

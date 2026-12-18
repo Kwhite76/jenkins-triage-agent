@@ -50,6 +50,9 @@ jenkins:
           # The platforms that were picked during setup.
           - key: TRIAGE_TARGETS
             value: "${TARGETS}"
+          # The answer to the auto-fix question, true or false.
+          - key: AUTOFIX_ENABLED
+            value: "${AUTOFIX}"
 
 credentials:
   system:
@@ -64,6 +67,11 @@ credentials:
               scope: GLOBAL
               id: triage-github-reader
               secret: "${GITHUB_TOKEN}"
+          # The only token that can write. Only the steps that open and merge a fix get it.
+          - string:
+              scope: GLOBAL
+              id: triage-github-writer
+              secret: "${GITHUB_WRITE_TOKEN}"
           - string:
               scope: GLOBAL
               id: triage-claude
@@ -112,7 +120,7 @@ jobs:
           stringParam('FAILED_BUILD', '', 'Build number')
           stringParam('FAILED_REPO', '', 'owner/name, may be empty')
           stringParam('FAILED_COMMIT', '', 'Commit, may be empty')
-          booleanParam('DRY_RUN', false, 'Write the messages to files, send nothing')
+          booleanParam('DRY_RUN', false, 'Write the messages to files, send nothing, open no PR')
         }
         definition {
           cpsScm {

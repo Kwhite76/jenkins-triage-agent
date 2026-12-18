@@ -37,60 +37,103 @@ PASS_THROUGH = (
 AUTH_VARS = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
 
 
+# Agents that work on a fix. Each runs on its own, with its own tools.
+FIX_ROLES = ("fixer", "reviewer")
+
+
 class TriageFailed(Exception):
     """The run gave no usable report. The message is safe to show."""
 
 
-def allowed_tools() -> list[str]:
-    """Combine the tools of every agent into one list for --allowedTools.
+def allowed_tools(role: str = "main") -> list[str]:
+    """List the tools for --allowedTools.
+
+    Args:
+        role: main for a triage, which includes its subagents, or fixer or reviewer
 
     Returns:
         Sorted tool names, without duplicates.
     """
     by_agent = json.loads((CONFIG / "allowed_tools.json").read_text("utf-8"))
-    return sorted({tool for tools in by_agent.values() for tool in tools})
+    agents = [role] if role in FIX_ROLES else [name for name in by_agent if name not in FIX_ROLES]
+    return sorted({tool for name in agents for tool in by_agent[name]})
 
 
-def build_command(claude: str, ctx: Context, config: dict, mcp_config: Path) -> list[str]:
+def make_prompt(skill: str, fields: dict) -> str:
+    """Write the command that starts a skill.
+
+    Claude Code gives $, @, ` and ! a meaning of their own in a prompt. The
+    fields can hold text from a log, so those characters are sent as JSON codes.
+
+    Args:
+        skill: name of the skill
+        fields: what the skill needs to know
+
+    Returns:
+        The prompt, on one line.
+    """
+    text = json.dumps(fields)
+    for char in "$@`!":
+        text = text.replace(char, f"\\u{ord(char):04x}")
+    return f"/{skill} {text}"
+
+
+def limits_for(role: str, config: dict) -> dict:
+    """Find the limits of one run.
+
+    Args:
+        role: main, fixer or reviewer
+        config: the settings from load_config
+
+    Returns:
+        max_turns, max_budget_usd and timeout_seconds.
+    """
+    return config["autofix"] if role in FIX_ROLES else config["claude"]
+
+
+def build_command(
+    claude: str, prompt: str, schema: dict, config: dict, mcp_config: Path, role: str = "main"
+) -> list[str]:
     """Build the Claude Code command line, with every safety flag.
 
     Args:
         claude: path or name of the Claude Code program
-        ctx: the failed build
+        prompt: the prompt from make_prompt
+        schema: the format of the answer
         config: the settings from load_config
         mcp_config: file that lists the MCP servers
+        role: main, fixer or reviewer
 
     Returns:
         The program and its arguments.
     """
-    limits = config["claude"]
-    fields = {"job": ctx.job, "build": ctx.build, "build_url": ctx.build_url}
-    fields |= {"repo": ctx.repo, "commit": ctx.commit}
+    limits = limits_for(role, config)
     return [
         claude,
-        "-p", f"/triage-build {json.dumps(fields)}",
-        "--model", limits["model"],
+        "-p", prompt,
+        "--model", config["claude"]["model"],
         "--permission-mode", "dontAsk",
         "--tools", "Read,Skill,Agent",
-        "--allowedTools", ",".join(allowed_tools()),
+        "--allowedTools", ",".join(allowed_tools(role)),
         "--setting-sources", "project",
         "--settings", str(CONFIG / "claude-settings.json"),
         "--strict-mcp-config",
         "--mcp-config", str(mcp_config),
         "--output-format", "json",
-        "--json-schema", json.dumps(load_schema()),
+        "--json-schema", json.dumps(schema),
         "--max-turns", str(limits["max_turns"]),
         "--max-budget-usd", str(limits["max_budget_usd"]),
         "--no-session-persistence",
     ]  # fmt: skip
 
 
-def build_env(home: str, audit_log: Path) -> dict[str, str]:
+def build_env(home: str, audit_log: Path, role: str = "main") -> dict[str, str]:
     """Build the only environment variables that Claude Code gets.
 
     Args:
         home: empty folder to use as the home folder
         audit_log: file the hooks write to
+        role: main, fixer or reviewer. The hook uses it to pick the allowlist
 
     Returns:
         The variables, including the login and the Jenkins access header.
@@ -114,6 +157,7 @@ def build_env(home: str, audit_log: Path) -> dict[str, str]:
     return env | {
         "HOME": home,
         "CLAUDE_CONFIG_DIR": f"{home}/claude",
+        "TRIAGE_ROLE": role,
         "TRIAGE_AUDIT_LOG": str(audit_log),
         "TRIAGE_SEEN_DIR": f"{home}/seen",
         "CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS": "1",
@@ -213,29 +257,82 @@ def run_claude(command: list[str], env: dict, timeout: int) -> dict:
     return answer
 
 
-def check_audit_log(audit_log: Path) -> None:
-    """Prove that the hooks ran and Jenkins was reachable.
+def check_audit_log(audit_log: Path, server: str = "jenkins") -> None:
+    """Prove that the hooks ran and the agent read what it had to.
 
-    Claude Code can skip a broken MCP entry and carry on. A report written without reading the build is a
-    guess, so it is rejected here.
+    Claude Code can skip a broken MCP entry and carry on. An answer written
+    without reading anything is a guess, so it is rejected here.
 
     Args:
         audit_log: the file the hooks wrote
+        server: the MCP server that must have been used
 
     Raises:
-        TriageFailed: if the file is missing or shows no successful Jenkins call
+        TriageFailed: if the file is missing or shows no successful call to that server
     """
     if not audit_log.exists():
         raise TriageFailed("no audit log was written, so the safety hooks may not have run")
     for line in audit_log.read_text("utf-8").splitlines():
         entry = json.loads(line)
-        if entry["event"] == "used" and entry["tool"].startswith("mcp__jenkins__"):
+        if entry["event"] == "used" and entry["tool"].startswith(f"mcp__{server}__"):
             return
-    raise TriageFailed("the agent never read anything from Jenkins")
+    raise TriageFailed(f"the agent never read anything from {server.capitalize()}")
+
+
+def ask_claude(
+    prompt: str,
+    schema: dict,
+    role: str,
+    config: dict,
+    audit_log: Path,
+    claude: str,
+    mcp_config: Path,
+) -> tuple[dict, str]:
+    """Run one agent in a clean environment.
+
+    Args:
+        prompt: the prompt from make_prompt
+        schema: the format of the answer
+        role: main, fixer or reviewer
+        config: the settings from load_config
+        audit_log: file the hooks write to
+        claude: path or name of the Claude Code program
+        mcp_config: file that lists the MCP servers
+
+    Returns:
+        (what Claude Code printed, everything the agent was shown).
+    """
+    check_version(claude, config["claude"]["version"])
+    with tempfile.TemporaryDirectory(prefix="triage-") as home:
+        env = build_env(home, audit_log, role)
+        check_mcp_config(mcp_config, env)
+        command = build_command(claude, prompt, schema, config, mcp_config, role)
+        answer = run_claude(command, env, limits_for(role, config)["timeout_seconds"])
+        return answer, load_seen(Path(env["TRIAGE_SEEN_DIR"]))
+
+
+def read_output(answer: dict):
+    """Take the structured output from Claude Code's answer.
+
+    Args:
+        answer: what Claude Code printed
+
+    Returns:
+        The output, not yet checked against any format.
+
+    Raises:
+        TriageFailed: if the run ended with an error or without an output
+    """
+    if not answer.get("is_error") and "structured_output" in answer:
+        return answer["structured_output"]
+    # On an error, such as a bad login, "result" holds the explanation.
+    detail = str(answer.get("result") or "") if answer.get("is_error") else ""
+    detail = redact(" ".join(detail.split()))[:200] or answer.get("subtype", "unknown")
+    raise TriageFailed(f"Claude Code returned no report ({detail})")
 
 
 def triage(ctx: Context, config: dict, audit_log: Path, claude: str, mcp_config: Path) -> dict:
-    """Run the agent once and check its answer.
+    """Run the triage agent once and check its answer.
 
     Args:
         ctx: the failed build
@@ -246,28 +343,17 @@ def triage(ctx: Context, config: dict, audit_log: Path, claude: str, mcp_config:
 
     Returns:
         A dict with status ok and the report, or status failed and the reason.
-
-    Raises:
-        TriageFailed: from the checks before the agent starts, or if it gives no JSON
     """
-    limits = config["claude"]
-    check_version(claude, limits["version"])
-    with tempfile.TemporaryDirectory(prefix="triage-") as home:
-        env = build_env(home, audit_log)
-        check_mcp_config(mcp_config, env)
-        answer = run_claude(build_command(claude, ctx, config, mcp_config), env, limits["timeout_seconds"])
-        seen = load_seen(Path(env["TRIAGE_SEEN_DIR"]))
+    fields = {"job": ctx.job, "build": ctx.build, "build_url": ctx.build_url}
+    prompt = make_prompt("triage-build", fields | {"repo": ctx.repo, "commit": ctx.commit})
+    answer, seen = ask_claude(prompt, load_schema(), "main", config, audit_log, claude, mcp_config)
 
     result = {"cost_usd": answer.get("total_cost_usd"), "turns": answer.get("num_turns")}
     try:
-        if answer.get("is_error") or "structured_output" not in answer:
-            # On an error, such as a bad login, "result" holds the explanation.
-            detail = str(answer.get("result") or "") if answer.get("is_error") else ""
-            detail = redact(" ".join(detail.split()))[:200] or answer.get("subtype", "unknown")
-            raise TriageFailed(f"Claude Code returned no report ({detail})")
+        report = read_output(answer)
         check_audit_log(audit_log)
-        check_format(answer["structured_output"])
-        report, removed = confirm_evidence(answer["structured_output"], seen)
+        check_format(report)
+        report, removed = confirm_evidence(report, seen)
         result["excerpt_lines_removed"] = removed
         report = validate_report(report, link_prefixes(config, ctx))
     except (TriageFailed, InvalidReport) as exc:

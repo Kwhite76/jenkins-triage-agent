@@ -18,6 +18,18 @@ The main settings. Read by the harness and the notifier.
 | `links.github_url` | Your GitHub address. Change it for GitHub Enterprise Server |
 | `dedupe` | When a failure counts as a repeat |
 | `dedupe.window_hours` | Report the same job and error only once in this time |
+| `autofix` | Which failures get a fix, and its limits |
+| `autofix.repos` | The repos, as `owner/name`, that may get automatic fixes. An empty list turns auto-fix off |
+| `autofix.categories` | The kinds of failure that may be fixed |
+| `autofix.min_confidence` | `medium` or `high`. Below this, a failure is only reported |
+| `autofix.auto_merge` | `true` merges a fix as soon as the reviewer approves, **without running tests**. `false` leaves the merge to a person |
+| `autofix.max_files` | Refuse a fix that changes more files |
+| `autofix.max_changed_lines` | Refuse a fix with more added and removed lines together |
+| `autofix.max_turns` | Most turns for the fixing agent, and for the reviewer |
+| `autofix.max_budget_usd` | Stop each of them at about this cost |
+| `autofix.timeout_seconds` | Kill each of them after this long |
+| `autofix.protected_files` | Files that a fix may never change. `*` matches anything, including slashes. A pattern is compared with the whole path and with the file name |
+| `autofix.test_files` | What counts as a test. A fix may change these only when the category is `test` |
 | `notify` | Where results go |
 | `notify.targets` | Every place a message can go, by a name you choose |
 | `notify.targets.<name>` | One channel |
@@ -34,7 +46,7 @@ A route looks like this. `*` matches anything, including slashes:
 
 ## `allowed_tools.json`
 
-The only list of tools each agent may use. `main` is the main agent and the other names are subagents. The runner passes it to Claude Code, and the hook checks every call against it. Each file in `.claude/agents` must list the same tools, and a test checks that.
+The only list of tools each agent may use. `main` is the main agent, `fixer` and `reviewer` work on a fix, and the other names are subagents of `main`. The runner passes it to Claude Code, and the hook checks every call against it. Each file in `.claude/agents` must list the same tools, and a test checks that.
 
 ## `mcp.json`
 
@@ -47,7 +59,7 @@ How the agent reaches Jenkins and GitHub. `${NAME}` is filled in from an environ
 
 ## `claude-settings.json`
 
-Safety settings for triage runs only. They do not affect your own Claude Code sessions in this repo.
+Safety settings for every run that this project starts. They do not affect your own Claude Code sessions in this repo.
 
 | Setting | What it does |
 | - | - |
@@ -60,4 +72,12 @@ Safety settings for triage runs only. They do not affect your own Claude Code se
 
 ## `output.schema.json`
 
-The JSON the agent must return. Each field has its own description in the file, which the agent also reads.
+The diagnosis that the triage agent must return. Each field has its own description in the file, which the agent also reads.
+
+## `fix.schema.json`
+
+The change that the fixing agent must return: which text to replace in which files, and why.
+
+## `review.schema.json`
+
+The reviewer's answer. Only `approve` leads to a merge.

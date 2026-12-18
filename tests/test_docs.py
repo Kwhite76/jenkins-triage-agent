@@ -16,10 +16,12 @@ from triage.run import ROOT
 FOLDERS = ("triage", "evals", "tests", "local", ".claude")
 # Every Python file.
 PYTHON = sorted(p for folder in FOLDERS for p in (ROOT / folder).rglob("*.py"))
-# Every Groovy file except the Jenkinsfile, which has no methods.
+# Every Groovy file.
 GROOVY = [
     ROOT / "vars" / "triageFailure.groovy",
     ROOT / "tests" / "groovy" / "harness.groovy",
+    ROOT / "tests" / "groovy" / "pipeline.groovy",
+    ROOT / "Jenkinsfile",
     ROOT / "local" / "jenkins" / "init.groovy",
 ]
 
@@ -198,8 +200,8 @@ def test_schema_fields_are_documented():
                 yield f"{path}{name}"
             yield from check(field.get("items", field), f"{path}{name}.")
 
-    schema = json.loads((ROOT / "config" / "output.schema.json").read_text())
-    assert not list(check(schema, ""))
+    for path in (ROOT / "config").glob("*.schema.json"):
+        assert not list(check(json.loads(path.read_text()), f"{path.name} ")), path.name
 
 
 def test_readme_covers_every_part():
@@ -225,7 +227,7 @@ def test_every_readme_step_shows_its_layer():
     table = dict(re.findall(r"^\| \[(\d+)\]\(#step-\S+\) \| \S+ (\w+) \|", text, re.MULTILINE))
     banner = r'<img src="docs/images/(\w+)\.svg"[^>]*>\n\n### '
     steps = dict((n, layer) for layer, n in re.findall(banner + r"Step (\d+):", text))
-    assert len(steps) == text.count("\n### Step ") == 16
+    assert len(steps) == text.count("\n### Step ") == 21
     assert steps == {number: layer.lower() for number, layer in table.items()}
     assert len(re.findall(banner + "Setup", text)) == text.count("\n### Setup ")
 

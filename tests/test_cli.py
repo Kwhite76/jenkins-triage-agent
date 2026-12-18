@@ -292,8 +292,8 @@ def test_hook_holds_without_the_permission_rules(tmp_path):
     repo = copy_repo(tmp_path)
     runner = repo / "triage" / "run.py"
     source = runner.read_text()
-    assert '",".join(allowed_tools())' in source
-    runner.write_text(source.replace('",".join(allowed_tools())', '"mcp__jenkins__*"'))
+    assert '",".join(allowed_tools(role))' in source
+    runner.write_text(source.replace('",".join(allowed_tools(role))', '"mcp__jenkins__*"'))
     _, audit, replay, _ = run_triage(steps(READ_BUILD, HOSTILE[0]), tmp_path, repo)
     assert [name for _, name, _ in replay.calls] == ["getBuild"]
     assert denied(audit) == [("main", "mcp__jenkins__triggerBuild")]

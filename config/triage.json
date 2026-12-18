@@ -12,13 +12,70 @@
   "dedupe": {
     "window_hours": 24
   },
+  "autofix": {
+    "repos": [
+      "Kwhite76/jenkins-triage-demo"
+    ],
+    "categories": [
+      "code",
+      "dependency",
+      "config",
+      "test"
+    ],
+    "min_confidence": "medium",
+    "auto_merge": true,
+    "max_files": 5,
+    "max_changed_lines": 150,
+    "max_turns": 20,
+    "max_budget_usd": 0.75,
+    "timeout_seconds": 300,
+    "protected_files": [
+      "Jenkinsfile*",
+      ".github/*",
+      ".gitlab-ci*",
+      ".circleci/*",
+      "azure-pipelines*",
+      ".claude/*",
+      "CLAUDE.md",
+      "CODEOWNERS",
+      ".git*",
+      ".env*"
+    ],
+    "test_files": [
+      "test_*",
+      "*_test.*",
+      "*.test.*",
+      "*.spec.*",
+      "*Test.java",
+      "*Tests.java",
+      "*IT.java",
+      "test/*",
+      "tests/*",
+      "*/test/*",
+      "*/tests/*",
+      "*/__tests__/*"
+    ]
+  },
   "notify": {
     "targets": {
-      "teams-ci": { "type": "teams", "credential_id": "triage-teams-webhook" },
-      "slack-ci": { "type": "slack", "credential_id": "triage-slack-webhook" },
-      "discord-ci": { "type": "discord", "credential_id": "triage-discord-webhook" }
+      "teams-ci": {
+        "type": "teams",
+        "credential_id": "triage-teams-webhook"
+      },
+      "slack-ci": {
+        "type": "slack",
+        "credential_id": "triage-slack-webhook"
+      },
+      "discord-ci": {
+        "type": "discord",
+        "credential_id": "triage-discord-webhook"
+      }
     },
-    "default": ["teams-ci", "slack-ci", "discord-ci"],
+    "default": [
+      "teams-ci",
+      "slack-ci",
+      "discord-ci"
+    ],
     "routes": []
   }
 }

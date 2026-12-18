@@ -368,6 +368,71 @@ def test_webhook_must_be_https(adapter, webhook):
 # The command line, which ties it together.
 
 
+# What triage.fix leaves behind after it merged a fix.
+FIX = {
+    "status": "merged",
+    "base": "main",
+    "title": "Restore the empty cart check",
+    "explanation": "An empty cart counts as no items again.",
+    "files": {"src/PriceService.java": "..."},
+    "pull": {"number": 8, "url": "https://github.com/acme/shop/pull/8"},
+    "review": {"verdict": "approve", "summary": "The test now gets 0.", "concerns": ["No log line."]},
+}
+
+
+def test_fix_opened_message(adapter, report):
+    """It says what happened, why, how it is fixed, where, and what comes next, in that order."""
+    text = shown(adapter.build(message.fix_opened(CTX, report, FIX, True)))
+    expected = [
+        "Fix proposed", "shop/api #42", report["summary"], report["root_cause"], FIX["explanation"],
+        "src/PriceService.java", "PR #8", FIX["title"], "PR #7", "merged at once", "No tests have run",
+    ]  # fmt: skip
+    spots = [text.index(part) for part in expected]
+    assert spots == sorted(spots)
+    assert FIX["pull"]["url"] in text and CTX.build_url in text
+    assert "a person can merge it" in shown(adapter.build(message.fix_opened(CTX, report, FIX, False)))
+
+
+def test_fix_finished_message(adapter):
+    """A merge and a fix that waits for a person read differently."""
+    text = shown(adapter.build(message.fix_finished(CTX, FIX)))
+    for part in ("Fix merged", "PR #8", "The test now gets 0.", "No log line.", "No tests ran", "main"):
+        assert part in text
+    held = FIX | {"status": "held", "reason": "the reviewer rejected it"}
+    text = shown(adapter.build(message.fix_finished(CTX, held)))
+    assert "Fix needs a person" in text and "rejected it" in text and "Fix merged" not in text
+    del held["review"]
+    assert "no finished review" in shown(adapter.build(message.fix_finished(CTX, held)))
+
+
+@pytest.mark.parametrize("char", ["&", "<", "*", "\\", "漢", "😀"])
+def test_the_longest_fix_messages_fit(adapter, report, char):
+    """The root cause and the links survive, whatever the agents wrote."""
+    report["root_cause"], report["summary"] = char * 1500, char * 300
+    report["suspect_prs"] *= 5
+    review = {"summary": char * 800, "concerns": [char * 300] * 8}
+    files = {f"{'x' * 200}{n}": "" for n in range(5)}
+    long = FIX | {"title": char * 100, "explanation": char * 1000, "files": files, "review": review}
+    payload = adapter.build(message.fix_opened(CTX, report, long, True))
+    assert adapter.fits(payload) and FIX["pull"]["url"] in shown(payload)
+    text = decoded(payload)
+    assert text[text.index("Why it failed") : text.index("How it is fixed")].count(char) >= 1500
+    payload = adapter.build(message.fix_finished(CTX, long | {"status": "held", "reason": char * 900}))
+    assert adapter.fits(payload) and FIX["pull"]["url"] in shown(payload)
+
+
+def test_mentions_are_harmless_in_fix_messages(adapter, report):
+    """No mention survives in what the fixing agents wrote."""
+    review = {"summary": MENTIONS, "concerns": [MENTIONS]}
+    nasty = FIX | {"title": MENTIONS, "explanation": MENTIONS, "files": {MENTIONS: ""}, "review": review}
+    for versions in (
+        message.fix_opened(CTX, report, nasty, True),
+        message.fix_finished(CTX, nasty | {"status": "held", "reason": MENTIONS}),
+    ):
+        text = shown(adapter.build(versions))
+        assert "everyone" in text and not LIVE.search(text)
+
+
 @pytest.fixture
 def notify(tmp_path, jenkins_env, monkeypatch):
     """Run the notifier's command line over a fake network.
@@ -423,7 +488,7 @@ def notify(tmp_path, jenkins_env, monkeypatch):
         config["notify"]["default"] = list(config["notify"]["targets"])
         (tmp_path / "triage.json").write_text(json.dumps(config))
         argv = ["--job", "shop/api", "--build", "42", "--repo", "acme/shop", "--result", str(path)]
-        argv += ["--config", str(tmp_path / "triage.json")]
+        argv += ["--config", str(tmp_path / "triage.json"), "--fix", str(tmp_path / "fix.json")]
         return cli.main([*argv, *extra]), sent
 
     return call
@@ -563,3 +628,49 @@ def test_a_new_platform_needs_only_its_own_file():
         cli.load_adapter("pager")
     with pytest.raises(SendFailed, match="invalid"):
         cli.load_adapter("../slack")
+
+
+@pytest.mark.parametrize(
+    "fix, outcome, expected",
+    [
+        (FIX | {"status": "opened"}, [], "Fix proposed"),
+        (FIX, ["--outcome"], "Fix merged"),
+        (FIX | {"status": "held", "reason": "x"}, ["--outcome"], "Fix needs a person"),
+        (FIX | {"status": "opened"}, ["--outcome"], "the last step did not finish"),
+        ({"status": "skipped", "reason": "flaky is not fixed"}, [], "flaky is not fixed"),
+        ({"status": "failed", "reason": "GitHub answered 403"}, [], "GitHub answered 403"),
+        ({"status": "proposed"}, [], "no pull request was opened"),
+    ],
+    ids=["opened", "merged", "held", "crashed", "skipped", "failed", "dry-run"],
+)
+def test_fix_json_picks_the_message(notify, report, tmp_path, fix, outcome, expected):
+    """Every platform gets the message that fits how far the fix got."""
+    (tmp_path / "fix.json").write_text(json.dumps(fix))
+    code, sent = notify(ok(report), *outcome)
+    assert code == 0 and len(sent) == len(KINDS)
+    assert all(expected in shown(payload) for _, payload in sent)
+
+
+@pytest.mark.parametrize(
+    "fix",
+    [
+        "{broken", "[]", {}, {"status": "skipped", "reason": "off", "quiet": True},
+        FIX | {"pull": {"number": 8, "url": "https://evil.example/acme"}}, {"status": "opened"},
+    ],
+    ids=["broken", "list", "empty", "off", "strange-link", "no-pull"],
+)  # fmt: skip
+def test_a_useless_fix_json_leaves_the_diagnosis(notify, report, tmp_path, fix):
+    """The normal message is sent, without a word about auto-fix, and there is no outcome to send."""
+    (tmp_path / "fix.json").write_text(fix if isinstance(fix, str) else json.dumps(fix))
+    _, sent = notify(ok(report))
+    assert len(sent) == len(KINDS)
+    assert all("Build failed" in shown(p) and "Auto-fix" not in shown(p) for _, p in sent)
+    sent.clear()
+    assert notify(ok(report), "--outcome") == (0, [])
+
+
+def test_secrets_are_removed_from_fix_messages(notify, report, tmp_path):
+    """Secrets in the fixing agents' text never reach a channel."""
+    (tmp_path / "fix.json").write_text(json.dumps(FIX | {"title": "password=hunter22 jenkins-token-value"}))
+    _, sent = notify(ok(report), "--outcome")
+    assert sent and not any("hunter22" in shown(p) or "jenkins-token" in shown(p) for _, p in sent)

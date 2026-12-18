@@ -17,8 +17,15 @@ MAX_DESCRIPTION = 4096
 MAX_EMBED = 6000
 # Discord's limit for an embed's title.
 MAX_TITLE = 256
-# Side bar colors: red for a diagnosis, grey for a failed triage.
-RED, GREY = 0xD13438, 0x8A8886
+# The side bar is red for a diagnosis. These messages have their own color.
+COLORS = {
+    "Triage failed": 0x8A8886,
+    "Fix proposed": 0x0F6CBD,
+    "Fix merged": 0x107C10,
+    "Fix needs a person": 0xF7630C,
+}
+# The color of every other message.
+RED = 0xD13438
 
 
 def escape(text: str) -> str:
@@ -77,7 +84,7 @@ class Adapter(BaseAdapter):
             "title": escape(f"{head.label}: {name.value}")[:MAX_TITLE].rstrip("\\"),
             "url": link.url,
             "description": "\n".join(lines),
-            "color": GREY if head.label == "Triage failed" else RED,
+            "color": COLORS.get(head.label, RED),
         }
         return {"embeds": [embed], "allowed_mentions": {"parse": []}}
 

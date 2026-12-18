@@ -49,7 +49,7 @@ def record(event: str, call: dict) -> None:
     entry = {
         "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "event": event,
-        "agent": call.get("agent_type") if call.get("agent_id") else "main",
+        "agent": call.get("agent_type") if call.get("agent_id") else os.environ.get("TRIAGE_ROLE", "main"),
         "tool": call["tool_name"],
         # Redact before shortening, so a cut can't hide half a secret.
         "args": shorten(redact_all(call.get("tool_input") or {})),

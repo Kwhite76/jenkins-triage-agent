@@ -130,6 +130,114 @@ def test_jenkinsfile_is_valid_groovy():
     assert "parsed" in groovy("-e", script).stdout
 
 
+def play(statuses, dry_run=False, fail=""):
+    """Run the Jenkinsfile's stages with stand-in steps.
+
+    Args:
+        statuses: what "triage.fix status" answers, in turn
+        dry_run: the DRY_RUN parameter
+        fail: text of a command that should fail
+
+    Returns:
+        The commands in order, as (stage, module and arguments, credentials).
+    """
+    request = {"env": {"NODE_NAME": "triage"}, "params": {"DRY_RUN": dry_run}}
+    request |= {"statuses": statuses, "fail": fail}
+    script = Path(__file__).parent / "groovy" / "pipeline.groovy"
+    done = groovy(str(script), str(ROOT / "Jenkinsfile"), json.dumps(request))
+    assert done.returncode == 0, done.stderr
+    seen = json.loads(done.stdout)
+    assert seen["threw"] is None, seen["threw"]
+    found = []
+    for entry in seen["commands"]:
+        text = entry.get("command", "")
+        module = re.search(r"-m (triage\.\w+(?: (?:propose|open|review|merge|status))?)", text)
+        if module:
+            extra = next((x for x in ("list-targets", "outcome", "dry-run") if f"--{x}" in text), None)
+            found.append((entry["stage"], module.group(1), extra, entry["logins"]))
+    return found
+
+
+def names(commands):
+    """Keep only what ran.
+
+    Args:
+        commands: the result of play
+
+    Returns:
+        Module names, without the questions that change nothing.
+    """
+    return [
+        name + (" outcome" if extra == "outcome" else "")
+        for _, name, extra, _ in commands
+        if extra != "list-targets" and not name.endswith("status")
+    ]
+
+
+# The steps of a whole auto-fix that ends in a merge, with two platforms.
+MERGED = [
+    "triage.run", "triage.fix propose", "triage.fix open", "triage.notify", "triage.notify",
+    "triage.fix review", "triage.fix merge", "triage.dedupe",
+    "triage.notify outcome", "triage.notify outcome",
+]  # fmt: skip
+
+
+@needs_groovy
+def test_pipeline_order():
+    """The message about the pull request goes out before the review, and the outcome after the merge."""
+    assert names(play(["proposed", "opened", "merged"])) == MERGED
+
+
+@needs_groovy
+def test_pipeline_without_a_fix():
+    """With nothing to fix, it triages and notifies, as it does without auto-fix."""
+    expected = ["triage.run", "triage.fix propose", "triage.notify", "triage.notify"]
+    assert names(play(["skipped", "skipped"])) == expected
+
+
+@needs_groovy
+def test_pipeline_when_held():
+    """A fix that is not merged is reported, and repeats of the failure stay silent."""
+    assert names(play(["proposed", "opened", "held"])) == [n for n in MERGED if n != "triage.dedupe"]
+
+
+@needs_groovy
+@pytest.mark.parametrize("fail", ["triage.run", "triage.fix propose", "triage.fix open", "triage.fix review"])
+def test_pipeline_survives_a_broken_step(fail):
+    """Whatever breaks, people still get a message."""
+    assert "triage.notify" in names(play(["proposed", "opened", "opened"], fail=fail))
+
+
+@needs_groovy
+def test_a_broken_review_still_reaches_the_merge_step():
+    """That step then says on the pull request that it was not merged."""
+    done = names(play(["proposed", "opened", "held"], fail="triage.fix review"))
+    assert "triage.fix merge" in done and "triage.notify outcome" in done
+
+
+@needs_groovy
+def test_dry_run_writes_nothing():
+    """A dry run proposes a fix at most. It opens no pull request and sends no message."""
+    commands = play(["proposed"] * 3, dry_run=True)
+    assert "triage.fix open" not in names(commands) and "triage.fix merge" not in names(commands)
+    assert [extra for _, name, extra, _ in commands if name == "triage.notify"] == ["dry-run"]
+
+
+@needs_groovy
+def test_each_command_gets_only_its_own_credentials():
+    """No step with an agent can write to GitHub or chat, and no other step can use Claude."""
+    reading = ["triage-jenkins-reader", "triage-github-reader", "triage-claude"]
+    for _, name, extra, logins in play(["proposed", "opened", "merged"]):
+        if name in ("triage.run", "triage.fix propose", "triage.fix review"):
+            assert logins == reading
+        elif name in ("triage.fix open", "triage.fix merge"):
+            assert logins == ["triage-github-writer"]
+        elif name == "triage.notify" and extra != "list-targets":
+            assert len(logins) == 1 and logins[0].endswith("-webhook")
+        else:
+            assert logins == []
+
+
 def test_jenkinsfile_rules():
     """Parameters are always quoted, there is no loop, and the agent stage has no webhooks."""
     text = (ROOT / "Jenkinsfile").read_text()
@@ -139,6 +247,7 @@ def test_jenkinsfile_rules():
     for name in ("FAILED_JOB", "FAILED_BUILD", "FAILED_REPO", "FAILED_COMMIT"):
         uses = re.findall(rf".?\${name}.?", text)
         assert uses and all(use == f'"${name}"' for use in uses)
-    # The stage that runs Claude never sees a webhook.
-    triage_stage = text.split("stage('Triage')")[1].split("stage('Notify')")[0]
-    assert "webhook" not in triage_stage.lower()
+    # The function that runs Claude never sees a webhook or the token that can write.
+    agent = text.split("void runAgent(")[1].split("\n}\n")[0]
+    assert "triage-claude" in agent and not re.search("webhook|writer", agent.lower())
+    assert text.count("triage-claude") == text.count("'triage-github-writer'") == 1

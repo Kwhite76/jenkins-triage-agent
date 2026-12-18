@@ -1,0 +1,35 @@
+{
+  "title": "Proposed fix",
+  "description": "What the fixing agent must return. triage/change.py checks it before anything is written.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["can_fix", "title", "explanation", "edits"],
+  "properties": {
+    "can_fix": {
+      "type": "boolean",
+      "description": "False if there is no small, safe change. Then edits must be empty."
+    },
+    "title": { "type": "string", "maxLength": 100, "description": "Pull request title" },
+    "explanation": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "description": "What changed and why that fixes it, or why there is no fix"
+    },
+    "edits": {
+      "type": "array",
+      "maxItems": 20,
+      "description": "Replacements in existing files, applied in order",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "old_text", "new_text"],
+        "properties": {
+          "path": { "type": "string", "description": "Path from the top of the repo" },
+          "old_text": { "type": "string", "minLength": 1, "description": "Exact text that occurs once" },
+          "new_text": { "type": "string", "description": "What replaces it" }
+        }
+      }
+    }
+  }
+}

@@ -97,21 +97,23 @@ class FakeJenkins:
     """Enough of Jenkins for one demo run.
 
     Attributes:
-        result: how the demo build ends
+        results: how each demo build ends, in turn
         triage: the triage job's result and log, and its result.json or None
+        fix: the triage job's fix.json, or None
         asked: every request, as "METHOD path"
         httpd: the server
         url: its address
     """
 
-    def __init__(self, result, triage=None):
+    def __init__(self, results, triage=None, fix=None):
         """Start the server on a free port.
 
         Args:
-            result: how the demo build ends
+            results: how each demo build ends, in turn
             triage: (job result, log, result.json or None) of the triage
+            fix: fix.json, or None
         """
-        self.result, self.triage, self.asked = result, triage, []
+        self.results, self.triage, self.fix, self.asked = results, triage, fix, []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -164,6 +166,8 @@ class FakeJenkins:
         first = f"GET {path}" not in self.asked
         self.asked.append(f"GET {path}")
         job_result, log, saved = self.triage or ("SUCCESS", "", None)
+        builds = sum(entry.startswith("POST") for entry in self.asked)
+        result = self.results[max(builds, 1) - 1]
         values = [{"name": "FAILED_JOB", "value": "demo/shop"}, {"name": "FAILED_BUILD", "value": "7"}]
         triage = {
             "number": 3,
@@ -174,11 +178,12 @@ class FakeJenkins:
         return {
             "/computer/triage/api/json": {"offline": first},
             "/queue/item/5/api/json": {} if first else {"executable": {"number": 7}},
-            "/job/demo/job/shop/7/api/json": {"result": None if first else self.result},
+            "/job/demo/job/shop/7/api/json": {"result": None if first else result},
             "/job/demo/job/shop/7/consoleText": "the demo log",
             "/job/jenkins-triage/api/json": {"builds": [triage]},
             "/job/jenkins-triage/3/consoleText": log,
             "/job/jenkins-triage/3/artifact/out/result.json": saved,
+            "/job/jenkins-triage/3/artifact/out/fix.json": self.fix,
         }.get(path)
 
 
@@ -191,21 +196,22 @@ def play(tmp_path, capsys):
         capsys: captures what is printed
 
     Returns:
-        The function go(expect, result, triage).
+        The function go(expect, result, triage, fix).
     """
 
-    def go(expect, result, triage=None):
+    def go(expect, result, triage=None, fix=None):
         """Run one half of the demo.
 
         Args:
             expect: the --expect option
-            result: how the demo build really ends
+            result: how the demo build really ends, or a list if it is built twice
             triage: see FakeJenkins
+            fix: see FakeJenkins
 
         Returns:
             (exit code, standard output, standard error).
         """
-        fake = FakeJenkins(result, triage)
+        fake = FakeJenkins([result] if isinstance(result, str) else result, triage, fix)
         (tmp_path / "token").write_text("11abc\n")
         argv = ["--expect", expect, "--jenkins", fake.url, "--pause", "0.01"]
         argv += ["--token-file", str(tmp_path / "token"), "--logs", str(tmp_path / "logs")]
@@ -257,6 +263,49 @@ def test_problems_are_explained(play, report, triage, problem):
         triage = (*triage[:2], {"status": "ok", "report": report})
     code, _, err = play("FAILURE", "FAILURE", triage)
     assert code == 1 and problem in err
+
+
+# What auto-fix leaves behind after a merge.
+FIX = {
+    "status": "merged", "title": "Restore the empty cart check", "explanation": "None counts as empty.",
+    "pull": {"number": 4, "url": "https://github.com/me/demo/pull/4"}, "cost_usd": 0.15,
+    "review": {"verdict": "approve", "summary": "Looks right."},
+}  # fmt: skip
+
+
+def test_a_merged_fix_is_built_again(play, report):
+    """After a merge, the demo job runs once more and has to pass."""
+    triage = ("SUCCESS", SENT, {"status": "ok", "report": report})
+    code, out, _ = play("FAILURE", ["FAILURE", "SUCCESS"], triage, FIX)
+    assert code == 0 and "PR #4, merged" in out and "The fix works." in out
+    code, _, err = play("FAILURE", ["FAILURE", "FAILURE"], triage, FIX)
+    assert code == 1 and "still fails" in err
+
+
+@pytest.mark.parametrize(
+    "fix, expected",
+    [
+        (None, "not used"),
+        ({"status": "skipped", "reason": "flaky is not fixed"}, "flaky is not fixed"),
+        (FIX | {"status": "held", "reason": "the reviewer rejected it"}, "the reviewer rejected it"),
+    ],
+    ids=["off", "skipped", "held"],
+)
+def test_without_a_merge_it_is_not_built_again(play, report, fix, expected):
+    """The reason is shown, and the demo ends there."""
+    triage = ("SUCCESS", SENT, {"status": "ok", "report": report})
+    code, out, _ = play("FAILURE", "FAILURE", triage, fix)
+    assert code == 0 and expected in out and "The fix works" not in out
+
+
+def test_auto_fix_needs_a_yes_and_its_own_token():
+    """Jenkins gets the answer and the second token, and the read-only token stays separate."""
+    variables = CASC["jenkins"]["globalNodeProperties"][0]["envVars"]["env"]
+    assert {"key": "AUTOFIX_ENABLED", "value": "${AUTOFIX}"} in variables
+    domain = CASC["credentials"]["system"]["domainCredentials"][0]["credentials"]
+    secrets = {c["string"]["id"]: c["string"]["secret"] for c in domain if "string" in c}
+    assert secrets["triage-github-writer"] == "${GITHUB_WRITE_TOKEN}"
+    assert json.dumps(CASC).count("GITHUB_WRITE_TOKEN") == 1
 
 
 def test_jenkins_down(tmp_path, capsys):

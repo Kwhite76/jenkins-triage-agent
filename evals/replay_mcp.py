@@ -46,7 +46,7 @@ TOOLS = {
         "get_commit": {**REPO, "sha": STR},
         "search_pull_requests": {"query": STR, **REPO},
         "pull_request_read": {**REPO, "method": STR, "pullNumber": INT},
-        "get_file_contents": {**REPO, "path": STR, "ref": STR},
+        "get_file_contents": {**REPO, "path": STR, "ref": STR, "sha": STR},
         "merge_pull_request": {**REPO, "pullNumber": INT},
     },
 }

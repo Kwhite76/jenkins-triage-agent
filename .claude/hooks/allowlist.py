@@ -6,6 +6,7 @@ rules still have to allow the call.
 """
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -15,26 +16,30 @@ sys.path.insert(0, str(ROOT / ".claude" / "hooks"))
 
 from audit import record  # noqa: E402
 
+# The agents that a run starts with. Every other name in the allowlist is a subagent.
+ROLES = {"main", "fixer", "reviewer"}
 
-def objection(call: dict, allowed: dict) -> str | None:
+
+def objection(call: dict, allowed: dict, role: str = "main") -> str | None:
     """Decide whether a tool call breaks the allowlist.
 
     Args:
         call: the PreToolUse event that Claude Code sent
         allowed: tool names for each agent, from config/allowed_tools.json
+        role: which kind of run this is, set by the runner
 
     Returns:
         Why the call must not run, or None if there is no objection.
     """
     # agent_id is only present inside a subagent.
     inside = bool(call.get("agent_id"))
-    agent = call.get("agent_type") if inside else "main"
+    agent = call.get("agent_type") if inside else role
     tool, args = call["tool_name"], call.get("tool_input") or {}
-    if agent not in allowed or (inside and agent == "main"):
+    if agent not in allowed or inside == (agent in ROLES):
         return f"unknown agent {agent}"
     if tool not in allowed[agent]:
         return f"{tool} is not on the allowlist for {agent}"
-    if tool == "Agent" and args.get("subagent_type") not in set(allowed) - {"main"}:
+    if tool == "Agent" and args.get("subagent_type") not in set(allowed) - ROLES:
         return "only the triage subagents may be started"
     if tool == "Skill" and args.get("skill") != "triage-build":
         return "only the triage-build skill may be used"
@@ -51,7 +56,7 @@ def main() -> int:
     """
     call = json.load(sys.stdin)
     allowed = json.loads((ROOT / "config" / "allowed_tools.json").read_text("utf-8"))
-    reason = objection(call, allowed)
+    reason = objection(call, allowed, os.environ.get("TRIAGE_ROLE", "main"))
     if reason:
         record("denied", call)
         decision = {

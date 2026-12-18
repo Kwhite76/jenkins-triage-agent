@@ -28,5 +28,5 @@ If a subagent fails, carry on without it, lower the confidence and say what was 
 - `root_cause`: what broke and why, in plain words. Say what is still unknown.
 - `confidence`: `high` only when the log shows the cause directly and the verifier agreed. For `unknown`, always `low`.
 - `evidence`: strongest first. Each item has a full Jenkins or GitHub link and an exact excerpt of a few lines. Copy whole lines character for character, with no line numbers, notes or summaries of your own: a script removes every line that no tool returned. Say where it came from in `source`. For a log line, use the build URL followed by `console`.
-- `suspect_prs`: only PRs that change something the error points to. An empty list is fine.
+- `suspect_prs`: only PRs whose change is in the failing code now and touches what the error points to. A PR that was already reverted belongs in `root_cause`, if it helps to explain. An empty list is fine.
 - `suggested_next_step`: one action a person can take now.

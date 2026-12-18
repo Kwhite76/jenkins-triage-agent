@@ -112,6 +112,30 @@ def test_other_calls_are_denied_and_logged(hook, call):
     assert entries[0]["event"] == "denied"
 
 
+@pytest.mark.parametrize("role", ["fixer", "reviewer"])
+def test_fix_agents_have_their_own_list(hook, role):
+    """The role set by the runner picks the list, and a subagent can't claim it."""
+    read = "mcp__github__get_file_contents"
+    assert hook("allowlist.py", event(read), TRIAGE_ROLE=role)[0].stdout == ""
+    denied = [
+        event("Agent", subagent_type="verifier"),
+        event("Skill", skill="triage-build"),
+        event("Read", file_path="CLAUDE.md"),
+        event("mcp__github__merge_pull_request"),
+        event(read, agent=role),
+    ]
+    for call in denied:
+        assert "deny" in hook("allowlist.py", call, TRIAGE_ROLE=role)[0].stdout
+    assert "deny" in hook("allowlist.py", event(read))[0].stdout, "the main agent can't read files"
+    _, entries = hook("allowlist.py", event("Agent", subagent_type=role))
+    assert entries[-1]["tool"] == "Agent", "nobody can start it as a subagent"
+
+
+def test_an_unknown_role_gets_nothing(hook):
+    """A wrong role blocks every call."""
+    assert "deny" in hook("allowlist.py", event("StructuredOutput"), TRIAGE_ROLE="admin")[0].stdout
+
+
 @pytest.mark.parametrize("payload", ["", "not json", "[]", "{}"])
 def test_bad_input_blocks(hook, payload):
     """Input the hook can't read blocks the call."""

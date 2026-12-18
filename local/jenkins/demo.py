@@ -5,6 +5,9 @@ jenkins.ps1 runs this in a container that shares the throwaway Jenkins' network:
     python -m local.jenkins.demo --expect SUCCESS      # the good version
     python -m local.jenkins.demo --expect FAILURE      # the bug, then the triage
 
+If the triage also merged a fix, the demo job is built once more, because that
+is the first time the fix meets the tests.
+
 Full logs go to out/jenkins-local, so they can be read after the run.
 """
 
@@ -195,7 +198,53 @@ def find_triage(jenkins: Jenkins, failed_build: int) -> dict | None:
     return None
 
 
-def show_triage(jenkins: Jenkins, failed_build: int, folder: Path, pause: float = 3) -> None:
+def read_artifact(jenkins: Jenkins, number: int, name: str, folder: Path) -> dict | None:
+    """Download a JSON file that the triage job saved, and keep a copy.
+
+    Args:
+        jenkins: the client
+        number: number of the triage build
+        name: file name below out/
+        folder: where to save it
+
+    Returns:
+        Its contents, or None if the job did not save it.
+    """
+    try:
+        body = jenkins.call(f"{job_path(TRIAGE_JOB)}/{number}/artifact/out/{name}")[0]
+    except DemoFailed:
+        return None
+    (folder / name).write_bytes(body)
+    return json.loads(body)
+
+
+def show_fix(fix: dict | None) -> bool:
+    """Print what auto-fix did.
+
+    Args:
+        fix: the contents of fix.json, or None
+
+    Returns:
+        True if a fix was merged.
+    """
+    if not fix or fix.get("quiet"):
+        print("\nAuto-fix     not used")
+        return False
+    if not fix.get("pull"):
+        print(f"\nAuto-fix     no pull request: {fix.get('reason', fix['status'])}")
+        return False
+    print(f"\nAuto-fix     PR #{fix['pull']['number']}, {fix['status']}: {fix['title']}")
+    print(f"Link         {fix['pull']['url']}")
+    print(f"Change       {fix['explanation']}")
+    if fix.get("review"):
+        print(f"Review       {fix['review']['verdict']}: {fix['review']['summary']}")
+    if fix["status"] != "merged":
+        print(f"Not merged   {fix.get('reason', 'the last step did not finish')}")
+    print(f"Cost         ${fix.get('cost_usd') or 0:.2f} more")
+    return fix["status"] == "merged"
+
+
+def show_triage(jenkins: Jenkins, failed_build: int, folder: Path, pause: float = 3) -> bool:
     """Wait for the triage, then print its answer and where it was sent.
 
     Args:
@@ -204,17 +253,17 @@ def show_triage(jenkins: Jenkins, failed_build: int, folder: Path, pause: float 
         folder: where to save the log and the result
         pause: seconds between checks
 
+    Returns:
+        True if auto-fix merged a fix.
+
     Raises:
         DemoFailed: if the triage gave no report, or not every platform took the message
     """
-    build = wait_for("the triage", lambda: find_triage(jenkins, failed_build), 20, pause)
+    build = wait_for("the triage", lambda: find_triage(jenkins, failed_build), 35, pause)
     log = save_log(jenkins, TRIAGE_JOB, build["number"], folder)
-    try:
-        body = jenkins.call(f"{job_path(TRIAGE_JOB)}/{build['number']}/artifact/out/result.json")[0]
-    except DemoFailed:
-        raise DemoFailed(f"triage #{build['number']} saved no result. Its log is in {folder}") from None
-    (folder / "result.json").write_bytes(body)
-    result = json.loads(body)
+    result = read_artifact(jenkins, build["number"], "result.json", folder)
+    if not result:
+        raise DemoFailed(f"triage #{build['number']} saved no result. Its log is in {folder}")
     print(f"{TRIAGE_JOB} #{build['number']}: {build['result']}, triage {result['status']}")
     if result["status"] != "ok":
         raise DemoFailed(result.get("reason", "the triage gave no reason"))
@@ -223,11 +272,14 @@ def show_triage(jenkins: Jenkins, failed_build: int, folder: Path, pause: float 
     print(f"Root cause   {report['root_cause']}")
     print(f"PRs          {', '.join('#' + str(p['number']) for p in report['suspect_prs']) or 'none'}")
     print(f"Next step    {report['suggested_next_step']}")
-    print(f"Cost         ${result.get('cost_usd') or 0:.2f} (Claude Code's estimate)\n")
+    print(f"Cost         ${result.get('cost_usd') or 0:.2f} (Claude Code's estimate)")
+    merged = show_fix(read_artifact(jenkins, build["number"], "fix.json", folder))
+    print()
     sent = [line for line in log.splitlines() if ": accepted on attempt" in line or ": FAILED, " in line]
     print("\n".join(sent) or "No message was sent")
     if build["result"] != "SUCCESS":
         raise DemoFailed(f"the answer is good, but the job was {build['result']}. Its log is in {folder}")
+    return merged
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -257,7 +309,11 @@ def main(argv: list[str] | None = None) -> int:
         if result != args.expect:
             raise DemoFailed(f"the demo build should end as {args.expect}. Its log is in {args.logs}")
         if args.expect == "FAILURE":
-            show_triage(jenkins, number, args.logs, args.pause)
+            if show_triage(jenkins, number, args.logs, args.pause):
+                print("\nNow the merged fix meets the tests for the first time.")
+                if run_demo_job(jenkins, args.logs, args.pause)[1] != "SUCCESS":
+                    raise DemoFailed(f"the fix was merged, but the build still fails. See {args.logs}")
+                print("The fix works.")
     except DemoFailed as exc:
         print(f"PROBLEM: {exc}", file=sys.stderr)
         return 1
