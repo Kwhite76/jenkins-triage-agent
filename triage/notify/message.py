@@ -334,7 +334,10 @@ def fix_opened(ctx: Context, report: dict, fix: dict, auto_merge: bool) -> Itera
         The sections of each version, following FIX_SIZES.
     """
     then = "If it approves, the fix is merged at once." if auto_merge else "Then a person can merge it."
-    step = f"A second agent reviews it now. {then} No tests have run on it."
+    if fix.get("test_job"):
+        step = f"The tests run on it now. If they pass, a second agent reviews it. {then}"
+    else:
+        step = "A second agent reviews it now. No test job is set for this repo, so a person has to merge it."
     for length, summary, diff, count, others in FIX_SIZES:
         yield [
             _title(ctx, "Fix proposed", "change"),
@@ -345,6 +348,25 @@ def fix_opened(ctx: Context, report: dict, fix: dict, auto_merge: bool) -> Itera
             _what_the_fix_changes(fix, length, summary, diff, count),
             Section("Next step", (Text(step),), "next"),
         ]
+
+
+def _tests(fix: dict) -> Section:
+    """Show how the tests of the fix ended.
+
+    Args:
+        fix: the checked contents of fix.json
+
+    Returns:
+        The section.
+    """
+    tests = fix.get("tests")
+    if not tests:
+        why = "The tests did not finish." if fix.get("test_job") else "No test job is set for this repo."
+        return Section("Tests", (Text(why),), "problem")
+    passed = tests["result"] == "SUCCESS"
+    note = "Passed on this fix." if passed else f"Ended as {prose(tests['result'])} on this fix."
+    link = Link(f"Test build #{tests['build']}", safe_url(tests["url"]), cut(note, 100))
+    return Section("Tests", (link,), "good" if passed else "problem")
 
 
 def fix_finished(ctx: Context, report: dict, fix: dict) -> Iterator[list[Section]]:
@@ -361,7 +383,7 @@ def fix_finished(ctx: Context, report: dict, fix: dict) -> Iterator[list[Section
     merged = fix["status"] == "merged"
     review = fix.get("review") or {"summary": "There was no finished review.", "concerns": []}
     if merged:
-        step = f"No tests ran before the merge. Check the next build of {fix['base']}."
+        step = f"Nothing to do. The next build of {fix['base']} should pass."
     else:
         step = "Look at the pull request, then merge or close it."
     for length, summary, diff, count, _ in FIX_SIZES:
@@ -377,6 +399,7 @@ def fix_finished(ctx: Context, report: dict, fix: dict) -> Iterator[list[Section
             _change_before(report, max(count, 1), summary),
             _what_the_fix_changes(fix, length, summary, diff, count),
             *([] if merged else [held]),
+            _tests(fix),
             Section("Review", verdict, "proof"),
             Section("Next step", (Text(prose(step)),), "next"),
         ]

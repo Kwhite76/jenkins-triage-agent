@@ -2,9 +2,9 @@
  * Layer: Jenkins. The triage job, started by vars/triageFailure.groovy.
  *
  * It prepares the node, runs the agent and sends the result. In repos with
- * auto-fix it also opens a pull request, has it reviewed and merges it. Each
- * step gets only its own credentials, so a step with an agent can never write
- * to GitHub. The number of executors on the triage node caps how many run at once.
+ * auto-fix it also opens a pull request, has it tested and reviewed, and merges
+ * it. Each step gets only its own credentials, so a step with an agent can never
+ * write to GitHub. The number of executors on the triage node caps how many run at once.
  *
  * Parameters:
  *   FAILED_JOB, FAILED_BUILD    which build to triage
@@ -25,7 +25,7 @@ pipeline {
     agent { label "${env.TRIAGE_AGENT_LABEL ?: 'triage'}" }
 
     options {
-        timeout(time: 35, unit: 'MINUTES')
+        timeout(time: 50, unit: 'MINUTES')
         buildDiscarder(logRotator(daysToKeepStr: '30', numToKeepStr: '500'))
     }
 
@@ -94,6 +94,20 @@ pipeline {
             }
         }
 
+        /** Run the repo's own tests on the fix, in the job that config/triage.json names for this repo. */
+        stage('Test the fix') {
+            steps {
+                // Without a result, the fix is not merged.
+                catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
+                    script {
+                        if (fixStatus() == 'opened') {
+                            runTests()
+                        }
+                    }
+                }
+            }
+        }
+
         /** A second agent reviews the pull request. Then a script merges it, or leaves it for a person. */
         stage('Review and merge') {
             steps {
@@ -150,6 +164,29 @@ void writeToGitHub(String step) {
     withCredentials([string(credentialsId: 'triage-github-writer', variable: 'AUTOFIX_GITHUB_TOKEN')]) {
         sh '.venv/bin/python -m triage.fix ' + step + ' --out out --job "$FAILED_JOB" --build "$FAILED_BUILD"' +
             ' --repo "$FAILED_REPO" --commit "$FAILED_COMMIT"'
+    }
+}
+
+/**
+ * Test the fix, then have the harness look up the result. It does not trust this function: it asks
+ * Jenkins how the build ended and which commit it tested.
+ */
+void runTests() {
+    List target = sh(script: '.venv/bin/python -m triage.fix test-job --out out', returnStdout: true).trim().readLines()
+    if (target.size() != 2) {
+        echo 'No test job is set for this repo, so the fix will not be merged.'
+        return
+    }
+    def run = null
+    // Stopping the wait also stops the test build.
+    timeout(time: 15, unit: 'MINUTES') {
+        run = build(job: '/' + target[1], wait: true, propagate: false, parameters: [string(name: 'COMMIT', value: target[0])])
+    }
+    withCredentials([usernamePassword(credentialsId: 'triage-jenkins-reader', usernameVariable: 'JENKINS_USER', passwordVariable: 'JENKINS_API_TOKEN')]) {
+        withEnv(["TEST_BUILD=${run.number}"]) {
+            sh '.venv/bin/python -m triage.fix tested --test-build "$TEST_BUILD" --out out --job "$FAILED_JOB"' +
+                ' --build "$FAILED_BUILD" --repo "$FAILED_REPO" --commit "$FAILED_COMMIT"'
+        }
     }
 }
 

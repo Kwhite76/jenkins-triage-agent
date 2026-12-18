@@ -205,7 +205,11 @@ class Replay:
         if name == "list_pull_requests":
             # Like the real server: no diff here, so the agent has to open a PR to see one.
             short = ("number", "title", "body", "state")
-            return [{key: pr[key] for key in short if key in pr} for pr in case["prs"].values()]
+            address = f"https://github.com/{case['repo']}/pull"
+            return [
+                {key: pr[key] for key in short if key in pr} | {"html_url": f"{address}/{pr['number']}"}
+                for pr in case["prs"].values()
+            ]
         if name == "search_pull_requests":
             return list(case["prs"].values())
         if name == "pull_request_read":

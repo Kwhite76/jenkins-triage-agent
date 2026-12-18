@@ -10,8 +10,8 @@
  * Start a triage of this failed build.
  *
  * It never waits for the triage, and no error in here can change this build's
- * result. It does nothing if TRIAGE_ENABLED is off, or if this is the triage
- * job itself.
+ * result. It does nothing if TRIAGE_ENABLED is off, if this is the triage job
+ * itself, or if the triage job started this build to test a fix.
  *
  * @param args optional settings: triageJob (path of the triage job),
  *             repo ("owner/name") and commit. By default they come from
@@ -33,6 +33,10 @@ void call(Map args = [:]) {
             echo 'This is the triage job, so no triage was started.'
             return
         }
+        if (startedBy(triageJob)) {
+            echo 'This build tests a fix, so no triage was started.'
+            return
+        }
         String repo = (args.repo ?: repoFromUrl(env.GIT_URL)).toString()
         String commit = (args.commit ?: env.GIT_COMMIT ?: '').toString()
         build(
@@ -49,6 +53,25 @@ void call(Map args = [:]) {
     } catch (Exception e) {
         echo "Triage could not be started: ${e}. This build's result is not affected."
     }
+}
+
+/**
+ * Check if a job started this build.
+ *
+ * @param job full name of the job
+ * @return true if it did, false if not or if Jenkins does not say
+ */
+private boolean startedBy(String job) {
+    try {
+        for (cause in currentBuild.getBuildCauses()) {
+            if (cause.upstreamProject == job) {
+                return true
+            }
+        }
+    } catch (Exception e) {
+        echo "The cause of this build can't be read: ${e}"
+    }
+    return false
 }
 
 /**

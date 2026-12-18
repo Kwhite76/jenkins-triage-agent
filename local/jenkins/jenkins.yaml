@@ -32,8 +32,8 @@ jenkins:
     - permanent:
         name: triage
         labelString: triage
-        # Two triages or builds at once, at most.
-        numExecutors: 2
+        # A triage waits here while the tests of its fix run, so one is not enough.
+        numExecutors: 3
         remoteFS: /home/jenkins/agent
         launcher:
           inbound:
@@ -151,6 +151,30 @@ jobs:
                   credentials('demo-github')
                 }
                 branch('main')
+              }
+            }
+          }
+        }
+      }
+  # Tests one commit of the demo repo. The triage job starts it for each fix.
+  - script: |
+      pipelineJob('demo/shop-check') {
+        description('Tests one commit. Started by the triage job, before it merges a fix.')
+        parameters {
+          stringParam('COMMIT', '', 'The commit to test')
+        }
+        definition {
+          cpsScm {
+            lightweight(false)
+            scriptPath('Jenkinsfile')
+            scm {
+              git {
+                remote {
+                  url('https://github.com/${DEMO_REPO}.git')
+                  credentials('demo-github')
+                }
+                // Without braces, so that the build fills it in and not this file.
+                branch('$COMMIT')
               }
             }
           }

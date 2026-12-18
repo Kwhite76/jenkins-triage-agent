@@ -5,8 +5,8 @@ jenkins.ps1 runs this in a container that shares the throwaway Jenkins' network:
     python -m local.jenkins.demo --expect SUCCESS      # the good version
     python -m local.jenkins.demo --expect FAILURE      # the bug, then the triage
 
-If the triage also merged a fix, the demo job is built once more, because that
-is the first time the fix meets the tests.
+If the triage also merged a fix, the demo job is built once more, to see that
+main is healthy again.
 
 Full logs go to out/jenkins-local, so they can be read after the run.
 """
@@ -236,6 +236,8 @@ def show_fix(fix: dict | None) -> bool:
     print(f"\nAuto-fix     PR #{fix['pull']['number']}, {fix['status']}: {fix['title']}")
     print(f"Link         {fix['pull']['url']}")
     print(f"Change       {fix['explanation']}")
+    if fix.get("tests"):
+        print(f"Tests        {fix['tests']['job']} #{fix['tests']['build']}: {fix['tests']['result']}")
     if fix.get("review"):
         print(f"Review       {fix['review']['verdict']}: {fix['review']['summary']}")
     if fix["status"] != "merged":
@@ -259,7 +261,7 @@ def show_triage(jenkins: Jenkins, failed_build: int, folder: Path, pause: float 
     Raises:
         DemoFailed: if the triage gave no report, or not every platform took the message
     """
-    build = wait_for("the triage", lambda: find_triage(jenkins, failed_build), 35, pause)
+    build = wait_for("the triage", lambda: find_triage(jenkins, failed_build), 50, pause)
     log = save_log(jenkins, TRIAGE_JOB, build["number"], folder)
     result = read_artifact(jenkins, build["number"], "result.json", folder)
     if not result:
@@ -312,7 +314,7 @@ def main(argv: list[str] | None = None) -> int:
             raise DemoFailed(f"the demo build should end as {args.expect}. Its log is in {args.logs}")
         if args.expect == "FAILURE":
             if show_triage(jenkins, number, args.logs, args.pause):
-                print("\nNow the merged fix meets the tests for the first time.")
+                print("\nNow main is built again, with the merged fix.")
                 if run_demo_job(jenkins, args.logs, args.pause)[1] != "SUCCESS":
                     raise DemoFailed(f"the fix was merged, but the build still fails. See {args.logs}")
                 print("The fix works.")

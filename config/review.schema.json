@@ -8,7 +8,7 @@
     "verdict": {
       "type": "string",
       "enum": ["approve", "reject"],
-      "description": "Approve means the change is merged at once"
+      "description": "Approve means the change is merged at once, if its tests passed"
     },
     "summary": { "type": "string", "minLength": 1, "maxLength": 800, "description": "Why" },
     "concerns": {

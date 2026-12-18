@@ -12,7 +12,9 @@ The failure and the proposed change:
 $ARGUMENTS
 ```
 
-If you approve, a script **merges this change at once. No person and no test run comes after you.** You did not write it, so do not assume it is right. Try to find a reason to reject it.
+If you approve and its tests passed, a script **merges this change at once, and no person looks at it first.** You did not write it, so do not assume it is right. Try to find a reason to reject it.
+
+`tests` says if the repo's own tests passed on this change. Passing is not a reason to approve: the tests may not cover what it changes.
 
 Read the full version of each changed file with `get_file_contents`, with `base_commit` as `sha`, and the tests and callers that use it. A diff alone is not enough.
 

@@ -242,8 +242,8 @@ function Request-AutoFix {
         return
     }
     Write-Host ''
-    Write-Host "AUTO-FIX: after a failure, Claude can open a pull request in $FullName. A second" -ForegroundColor Cyan
-    Write-Host 'agent reviews it and, if it approves, it is merged at once. No tests run before that.'
+    Write-Host "AUTO-FIX: after a failure, Claude can open a pull request in $FullName." -ForegroundColor Cyan
+    Write-Host 'Jenkins runs the tests on it, and a second agent reviews it. If both are happy, it is merged at once.'
     if ("$(Read-Host -Prompt 'Use auto-fix in the demo repo? (y/n)')".Trim() -notmatch '^(y|yes)$') {
         Save-Secret 'GITHUB_WRITE_TOKEN' ''
         Save-Secret 'AUTOFIX' 'false'

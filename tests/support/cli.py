@@ -59,6 +59,10 @@ def copy_repo(target: Path) -> Path:
     return Path(shutil.copytree(ROOT, target / "repo", ignore=skip))
 
 
+# The heading of the notes for developers, which no triage agent should see.
+NOTES = "# Changing this repo"
+
+
 def run_triage(brain, tmp_path: Path, repo: Path = ROOT, case: dict = CASE):
     """Run triage/run.py with the real Claude Code CLI and a scripted model.
 

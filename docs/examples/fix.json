@@ -16,6 +16,13 @@
     "number": 6,
     "url": "https://github.com/Kwhite76/jenkins-triage-demo/pull/6"
   },
+  "test_job": "demo/shop-check",
+  "tests": {
+    "job": "demo/shop-check",
+    "build": 1,
+    "url": "http://127.0.0.1:8090/job/demo/job/shop-check/1/",
+    "result": "SUCCESS"
+  },
   "review": {
     "verdict": "approve",
     "summary": "The patch restores the `if cart[\"items\"] is None: return 0` guard that commit 001275b removed. It applies cleanly to pricing.py at the base commit, because the hunk context matches lines 10-13. By hand, `test_empty_cart_is_free` (`items=None`) now returns 0 and passes, and `test_adds_up_items` (`[(5,2),(1,3)]`) skips the guard and returns 10+3=13, so it still passes.",

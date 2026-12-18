@@ -13,6 +13,7 @@ context: |
     building: /openspec-apply-change, /openspec-sync-specs or /openspec-archive-change
   If you ask the user something while planning, tell them to put one of those commands in
   front of their answer. Ticking off a finished task in tasks.md is part of building.
+  A hook refuses writes from the wrong model. Never go around it with a shell command.
 
   The triage agents only read. Never give a step that runs an agent a token that can write.
   Every safety limit is in code, with a test that fails when it is removed.

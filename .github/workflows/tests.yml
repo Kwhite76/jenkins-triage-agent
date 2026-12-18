@@ -1,0 +1,45 @@
+# Layer: Evals and tests. Runs every free test on GitHub after each push.
+#
+# It uses the same container as local/setup.ps1. No Claude login or other
+# secret is needed, because the tests script the model's answers.
+name: Tests
+
+on:
+  push:
+  workflow_dispatch:
+
+# The code under test gets no right to change anything.
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Pinned to a commit, because a tag can be moved.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the style
+        run: |
+          pipx run ruff==0.16.9 check .
+          pipx run ruff==0.16.9 format --check .
+      - name: Build the test container
+        run: |
+          version=$(jq --raw-output .claude.version config/triage.json)
+          docker build --build-arg "CLAUDE_VERSION=$version" --file local/Dockerfile --tag tests .
+      - name: Run every test
+        run: >-
+          docker run --rm --init --mount "type=bind,source=$PWD,target=/repo,readonly"
+          tests python -m pytest -p no:cacheprovider -rs
+      # Scoring costs money, so this only says when it is due.
+      - name: Check that the agent's scores are up to date
+        run: |
+          docker run --rm --mount "type=bind,source=$PWD,target=/repo,readonly" \
+            tests python -m evals.run_evals --status \
+            || echo "::warning::The agent's scores are out of date. Run the evals again."

@@ -5,9 +5,10 @@
 # count at once, without a rebuild.
 FROM node:22-bookworm-slim
 
-# Python runs the harness. Git is there because Claude Code looks for it.
+# Python runs the harness. Git is there because Claude Code looks for it. Groovy
+# runs the Jenkins pipeline tests, and Debian has the version that Jenkins uses.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 python3-venv git ca-certificates \
+    && apt-get install -y --no-install-recommends python3 python3-venv git ca-certificates groovy \
     && rm -rf /var/lib/apt/lists/*
 
 # Must match "version" in config/triage.json. The runner refuses any other.
@@ -20,7 +21,8 @@ RUN python3 -m venv /venv \
     && /venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt "pytest>=8,<10" pyyaml
 
 # No .pyc files, because they would land in the Windows folder.
-ENV PATH="/venv/bin:${PATH}" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# With GROOVY_LIB set, the pipeline tests fail instead of being skipped.
+ENV PATH="/venv/bin:${PATH}" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 GROOVY_LIB=/usr/share/groovy/lib
 
 # Run as an ordinary user, not as root.
 USER node

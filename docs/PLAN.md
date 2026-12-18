@@ -17,9 +17,12 @@ Changes made while building:
 - **`local/jenkins/` was added**, to prove the whole flow with a real Jenkins, because there was none to test against.
 - **All three platforms are on by default.** `TRIAGE_TARGETS` can limit one Jenkins to some of them, and the local setup asks which to use.
 - **Auto-fix was added**, at the user's request, after the triage worked. It replaces "diagnose only" for the repos listed under `autofix.repos`. The agents still can't write: they return JSON, and `triage/fix.py`, `triage/change.py` and `triage/github.py` check it and make the change with a separate token. It is three files so that the limits, the GitHub calls and the order of the steps can each be tested alone. The user chose to merge on the reviewer's approval alone, without tests, and to start with the demo repo only.
+- **Auto-fix now waits for the repo's tests**, at the user's request, after a check against Anthropic's guidance. This replaces "the reviewer's approval alone, without tests" above. Jenkins runs them in a job named under `autofix.test_jobs`, and `triage/jenkins.py` was added to ask Jenkins for the result, so that the pipeline's word is not enough. No person approves the merge unless `autofix.auto_merge` is `false`.
 - **The agent must list the recent PRs on every run**, at the user's request, with `list_pull_requests`. The report has a new field, `other_prs`, for those it ruled out. The audit log proves that the list was read.
 - **Messages have a large title and a color for each section**, at the user's request. Slack needs its legacy attachments for that.
 - **OpenSpec was added**, at the user's request, to plan later changes. Opus plans and Sonnet builds. Its skills are real copies and not links, because Git on Windows turns links into text files.
+- **A hook for the Opus and Sonnet split, and a test run on GitHub, were added** after a check against Anthropic's current guidance. The split was an instruction at first, and an instruction can't guarantee anything. Until then, nothing made sure that the tests were run. The test container also got Groovy, because the pipeline tests were skipped in it.
+- **CLAUDE.md has no repo map**, although the brief asked for one. Anthropic's guidance now says to leave the file layout out, because Claude finds it by itself and every agent pays to read it. The notes for developers moved to `.claude/rules/development.md`, which a triage does not load.
 - **Everything is documented, and `tests/test_docs.py` enforces it.** The README labels every step by layer.
 
 The rest of this file is the plan as approved.
@@ -44,7 +47,7 @@ The brief is in [SPEC.md](SPEC.md). Docs were checked on 2026-12-17.
 
 ```text
 jenkins-triage-agent/
-├── CLAUDE.md                      # repo map, job naming, flaky tests, hard rules (<200 lines)
+├── CLAUDE.md                      # hard rules, job naming, flaky tests (<200 lines)
 ├── .claude/
 │   ├── settings.json              # hooks and deny rules only
 │   ├── skills/triage-build/SKILL.md

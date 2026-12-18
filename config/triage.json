@@ -16,6 +16,9 @@
     "repos": [
       "Kwhite76/jenkins-triage-demo"
     ],
+    "test_jobs": {
+      "Kwhite76/jenkins-triage-demo": "demo/shop-check"
+    },
     "categories": [
       "code",
       "dependency",

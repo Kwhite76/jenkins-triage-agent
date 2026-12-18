@@ -1,19 +1,19 @@
 # jenkins-triage-agent
 
-When a Jenkins job fails, this agent finds the likely cause and reports it to Teams, Slack or Discord. In repos that turn on **auto-fix**, it also writes a fix, opens a pull request, has a second agent review it and merges it.
+When a Jenkins job fails, this agent finds the likely cause and reports it to Teams, Slack or Discord. In repos that turn on **auto-fix**, it also writes a fix, opens a pull request, runs your tests on it, has a second agent review it and merges it.
 
 The agents only read. Ordinary code checks each proposed change, opens the pull request and merges it.
 
 > [!WARNING]
-> **Auto-fix merges without running your tests first.** The only check before a merge is another agent's review. It is on for the demo repo only, under `autofix.repos` in `config/triage.json`.
+> **Auto-fix merges without asking a person.** It merges when your tests pass on the fix and a second agent approves it. It is on for the demo repo only, under `autofix.repos` in `config/triage.json`. To approve each merge yourself, set `autofix.auto_merge` to `false`.
 >
-> The whole flow, with auto-fix, has run with a real Jenkins, GitHub, Claude model, Slack and Discord, but only on a small demo failure. See [What is not tested yet](#what-is-not-tested-yet).
+> The whole flow has run with a real Jenkins, GitHub, Claude model, Slack and Discord, but only on a small demo failure, and before the test step was added. See [What is not tested yet](#what-is-not-tested-yet).
 
-**Contents:** [What you get](#what-you-get) · [The layers](#the-layers) · [The steps at a glance](#the-steps-at-a-glance) · [Every step](#every-step) · [Setup](#setup) · [Try it without Jenkins](#try-it-without-jenkins) · [Try it with a throwaway Jenkins](#try-it-with-a-throwaway-jenkins) · [Changing things](#changing-things) · [Planning a change with OpenSpec](#planning-a-change-with-openspec) · [Every file](#every-file) · [What is not tested yet](#what-is-not-tested-yet)
+**Contents:** [What you get](#what-you-get) · [The layers](#the-layers) · [The steps at a glance](#the-steps-at-a-glance) · [Every step](#every-step) · [Setup](#setup) · [Try it without Jenkins](#try-it-without-jenkins) · [Try it with a throwaway Jenkins](#try-it-with-a-throwaway-jenkins) · [Changing things](#changing-things) · [Planning a change with OpenSpec](#planning-a-change-with-openspec) · [Every file](#every-file) · [Guidance it follows](#guidance-it-follows) · [What is not tested yet](#what-is-not-tested-yet)
 
 ## What you get
 
-This is one real run, on 2026-12-17, with the [throwaway Jenkins](#try-it-with-a-throwaway-jenkins). A pull request removed a check for empty carts, so build 9 of `demo/shop` failed. The pictures are drawn from the messages this code builds, so each app will look a little different. One sentence was cut from the next step.
+This is one real run, on 2026-12-17, with the [throwaway Jenkins](#try-it-with-a-throwaway-jenkins). A pull request removed a check for empty carts, so build 9 of `demo/shop` failed. The pictures are drawn from the messages this code builds, so each app will look a little different. One sentence was cut from the next step. **That run was before auto-fix ran the tests,** so the test results shown here are made up to show the format.
 
 ### Example 1: a fix is proposed
 
@@ -23,12 +23,12 @@ Sent as soon as the pull request is open.
 
 ### Example 2: the fix is merged
 
-Sent after the review. A fix that is not merged gets the same message with an orange title and the reason.
+Sent after the tests and the review. A fix that is not merged gets the same message with an orange title and the reason.
 
 <details>
 <summary>Show the message</summary>
 
-<img src="docs/images/example-fix-merged.png" alt="The Fix merged message in Discord, Slack and Teams, with the review and its notes" width="100%">
+<img src="docs/images/example-fix-merged.png" alt="The Fix merged message in Discord, Slack and Teams, with the test result, the review and its notes" width="100%">
 
 </details>
 
@@ -69,6 +69,7 @@ Each run saves two files with the Jenkins build. These are the main parts. See t
   "title": "Restore the empty cart check in total()",
   "changed_lines": 2,
   "pull": { "number": 6 },
+  "tests": { "job": "demo/shop-check", "build": 1, "result": "SUCCESS" },
   "review": { "verdict": "approve", "summary": "... test_empty_cart_is_free now returns 0 and passes ..." }
 }
 ```
@@ -80,6 +81,7 @@ auto-fix propose: proposed. Restore the empty cart check in total()
 auto-fix open: opened. Restore the empty cart check in total()
 slack-ci: accepted on attempt 1
 discord-ci: accepted on attempt 1
+auto-fix tested: opened. Restore the empty cart check in total()
 auto-fix review: opened. Restore the empty cart check in total()
 auto-fix merge: merged. Restore the empty cart check in total()
 slack-ci: accepted on attempt 1
@@ -125,10 +127,12 @@ flowchart TD
     S --> T["16. Check it, open a PR"]
     T --> O
     O --> P["18. Send"]
-    P -- "if there is a PR" --> U["19. Review the fix"]
-    U --> V["20. Merge it or hold it"]
+    P -- "if there is a PR" --> X["19. Run the repo's tests"]
+    X -- "passed" --> U["20. Review the fix"]
+    X -- "failed" --> V["21. Merge it or hold it"]
+    U --> V
     V --> W["17 and 18 again: the outcome"]
-    W --> Q["21. Keep the records"]
+    W --> Q["22. Keep the records"]
     P -- "if not" --> Q
     I & J & K & L & S & U -. "every tool call" .-> G{"7. Allowed?"}
     G -. "yes" .-> F["6. Read Jenkins and GitHub"]
@@ -139,7 +143,7 @@ flowchart TD
     classDef mcp fill:#15803D,stroke:#15803D,color:#FFFFFF
     classDef agent fill:#6D28D9,stroke:#6D28D9,color:#FFFFFF
     classDef notifier fill:#FACC15,stroke:#CA8A04,color:#111827
-    class A,B,Q jenkins
+    class A,B,X,Q jenkins
     class C,D,E,N,R,T,V harness
     class G hooks
     class F mcp
@@ -169,11 +173,12 @@ flowchart TD
 | [16](#step-16-check-the-change-and-open-a-pull-request) | 🟦 Harness | Refuse unsafe changes, then open a pull request | `triage/change.py`, `triage/github.py` |
 | [17](#step-17-clean-and-format-the-message) | 🟨 Notifier | Remove secrets and build each message | `triage/notify/` |
 | [18](#step-18-send-it) | 🟨 Notifier | Send to each platform, with retries | `triage/notify/adapters/` |
-| [19](#step-19-review-the-fix) | 🟪 Agent | Another agent tries to find a reason to reject it | `review-fix/SKILL.md` |
-| [20](#step-20-merge-it-or-hold-it) | 🟦 Harness | Merge an approved fix, or leave it for a person | `triage/fix.py` |
-| [21](#step-21-keep-the-records) | 🟥 Jenkins | Keep the result and the audit log | `Jenkinsfile` |
+| [19](#step-19-run-the-repos-tests) | 🟥 Jenkins | Run the repo's own tests on the fix | `Jenkinsfile`, `triage/jenkins.py` |
+| [20](#step-20-review-the-fix) | 🟪 Agent | Another agent tries to find a reason to reject it | `review-fix/SKILL.md` |
+| [21](#step-21-merge-it-or-hold-it) | 🟦 Harness | Merge a tested and approved fix, or leave it for a person | `triage/fix.py` |
+| [22](#step-22-keep-the-records) | 🟥 Jenkins | Keep the result and the audit log | `Jenkinsfile` |
 
-Steps 6 and 7 are not a moment in time. They are in use whenever an agent runs: steps 8 to 12, 15 and 19. Steps 14 to 16, 19 and 20 run only with auto-fix.
+Steps 6 and 7 are not a moment in time. They are in use whenever an agent runs: steps 8 to 12, 15 and 20. Steps 14 to 16 and 19 to 21 run only with auto-fix.
 
 ## Every step
 
@@ -386,18 +391,18 @@ This is a new process with its own credentials. It checks the answer again, remo
 | - | - | - |
 | 🔴 Build failed | There is no pull request | Other recent PRs checked, evidence, and why there is no fix |
 | 🔵 Fix proposed | A pull request was just opened | Other recent PRs checked, and the fix with its changed lines |
-| 🟢 Fix merged, or 🟠 Fix needs a person | After the review | The fix, the review, and why it was not merged |
+| 🟢 Fix merged, or 🟠 Fix needs a person | After the tests and the review | The fix, the test result, the review, and why it was not merged |
 | ⚪ Triage failed | There is no usable diagnosis | The reason |
 
 Every message has a large title and says what happened, why, what changed before it failed and what to do next. Each section has a color with the same meaning everywhere:
 
 | Color | Section | In Teams |
 | - | - | - |
-| Red | What happened, or why a fix was not merged | Red |
+| Red | What happened, why a fix was not merged, or tests that did not pass | Red |
 | Orange | Why it failed | Yellow |
 | Blue | What changed before it failed | Blue |
 | Purple | Other recent PRs checked | Grey |
-| Green | What the fix changes | Green |
+| Green | What the fix changes, or tests that passed | Green |
 | Grey | Evidence and review | Grey |
 | Yellow | Next step | No color |
 
@@ -420,36 +425,52 @@ If a message is too long, evidence is shortened first. The root cause and the bu
 - **Files:** the three above, and `triage/notify/base.py` for retries
 - **If it goes wrong:** temporary failures are retried up to 4 times. One broken platform never stops the others
 
+<img src="docs/images/jenkins.svg" alt="Layer: Jenkins" width="100%" height="36">
+
+### Step 19: Run the repo's tests
+
+The triage job starts the repo's test job on the commit with the fix, and waits up to 15 minutes. Then the harness asks Jenkins two things: did that build end as `SUCCESS`, and did it check out exactly that commit? A pass on another commit does not count.
+
+| If | Then |
+| - | - |
+| The tests passed | The review starts |
+| They failed, or ended in any other way | No review, no merge. The pull request stays open for a person |
+| They did not finish, or no test job is set for the repo | The fix is still reviewed, to help the person who has to decide. It is not merged |
+
+A failed test build never starts another triage.
+
+- **Files:** `Jenkinsfile`, `triage/jenkins.py`, `triage/fix.py`, and `autofix.test_jobs` in `config/triage.json`
+
 <img src="docs/images/agent.svg" alt="Layer: Agent" width="100%" height="36">
 
-### Step 19: Review the fix
+### Step 20: Review the fix
 
-A second agent sees the failure and the change, but not the first one's reasons. It reads the full files, works through the failing test by hand and looks for a reason to reject. When in doubt, it must reject.
+A second agent sees the failure and the change, but not the first one's reasons. It reads the full files, works through the failing test by hand and looks for a reason to reject. Passing tests are not a reason to approve, because they may not cover the change. When in doubt, it must reject.
 
 - **Can use:** the same read-only tools as step 15
 - **Files:** `.claude/skills/review-fix/SKILL.md`, `config/review.schema.json`
 
 <img src="docs/images/harness.svg" alt="Layer: Harness" width="100%" height="36">
 
-### Step 20: Merge it or hold it
+### Step 21: Merge it or hold it
 
-The review is added to the pull request as a comment. Then:
+The test result and the review are added to the pull request as a comment. Then:
 
 | If | Then |
 | - | - |
-| The reviewer approved, and the default branch has not changed | Squash and merge, only if the pull request still ends at the reviewed commit |
-| The reviewer rejected it, failed or ran out of time | The pull request stays open for a person |
+| The tests passed, the reviewer approved, and the default branch has not changed | Squash and merge, only if the pull request still ends at the commit that was tested and reviewed |
+| Anything else | The pull request stays open for a person |
 
 Steps 17 and 18 then run once more, to say that the fix was merged or why it was not. After a merge the failure is also forgotten, so the same error is reported if it comes back.
 
 > [!CAUTION]
-> Nothing runs your tests between the pull request and the merge. The next build of the default branch is the first real test.
+> This is only as safe as your tests. A fix that breaks something they don't cover can still be merged if the reviewer misses it too.
 
 - **Files:** `triage/fix.py`, `triage/github.py`
 
 <img src="docs/images/jenkins.svg" alt="Layer: Jenkins" width="100%" height="36">
 
-### Step 21: Keep the records
+### Step 22: Keep the records
 
 Jenkins saves `result.json`, `fix.json` and the audit log of each agent with the triage build. If no platform took the message, the failure is forgotten, so the next one is triaged again.
 
@@ -465,7 +486,7 @@ Do these in order. Each one says which layer it sets up.
 
 - Jenkins 2.541.3 or later, with the **MCP Server**, Pipeline, Git and Credentials Binding plugins.
 - A node labelled `triage`, never the controller, with Python 3.10+, Docker, and Claude Code 2.1.352 on the `PATH`.
-- One executor for each triage you want to run at once.
+- One executor for each triage you want to run at once. Run the test jobs of auto-fix on other nodes, because a triage keeps its executor while it waits for them.
 - Network access from the node to Jenkins, GitHub, the Claude API and your webhooks.
 
 <img src="docs/images/mcp.svg" alt="Layer: MCP" width="100%" height="36">
@@ -475,7 +496,7 @@ Do these in order. Each one says which layer it sets up.
 > [!IMPORTANT]
 > Read-only accounts are what makes a configuration mistake harmless. A Jenkins API token can do everything its user can, and the MCP plugin offers tools that start and cancel builds.
 
-- **Jenkins:** create a separate user with only **Overall/Read**, **Job/Read** and **View/Read**.
+- **Jenkins:** create a separate user with only **Overall/Read**, **Job/Read** and **View/Read**. For auto-fix it must also see the test jobs.
 - **GitHub:** create a fine-grained token for only the repos in scope, with read-only **Contents**, **Pull requests** and **Metadata**.
 - **GitHub, only for auto-fix:** create a second fine-grained token for only the repos with auto-fix, with read and write **Contents** and **Pull requests**. Only the two steps without an agent use it.
 
@@ -529,7 +550,13 @@ In `config/triage.json`, remove any platform you don't use from both `targets` a
 
 ### Setup 6: Auto-fix, if you want it
 
-In `config/triage.json`, list the repos under `autofix.repos`. With `autofix.auto_merge` set to `false`, fixes are opened and reviewed, and a person merges them. The other limits are in the [settings guide](config/README.md#triagejson).
+1. Create a job that runs the repo's tests on one commit. It needs a string parameter called `COMMIT`, and `$COMMIT` as its branch, with **Lightweight checkout** off. A multibranch job won't work. `demo/shop-check` in `local/jenkins/jenkins.yaml` is an example.
+2. In `config/triage.json`, list the repo under `autofix.repos`, and its job under `autofix.test_jobs`. Without a job, fixes are opened and reviewed but never merged.
+
+> [!IMPORTANT]
+> The test job runs code that an agent wrote and no person has read. Run it on a separate node, and give it no credentials that can deploy, publish or write.
+
+With `autofix.auto_merge` set to `false`, fixes are opened and reviewed, and a person merges them. The other limits are in the [settings guide](config/README.md#triagejson).
 
 If the default branch has rules that require checks or reviews, GitHub refuses the merge and the pull request waits for a person.
 
@@ -591,8 +618,9 @@ pip install -r requirements.txt pytest pyyaml ruff
 | Run every test | `python3 -m pytest` | Free, no login |
 | Triage one recorded failure | `python3 -m evals.run_evals 01` | Uses Claude |
 | Triage and score all 11 | `python3 -m evals.run_evals` | Uses Claude |
+| See the last scores, and if they still count | `python3 -m evals.run_evals --status` | Free |
 
-For the last two, set `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, not both. To use a Claude subscription, run `claude setup-token` to get the second one. Runs then count against that person's plan limits.
+To triage, set `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, not both. To use a Claude subscription, run `claude setup-token` to get the second one. Runs then count against that person's plan limits.
 
 More in the [evals guide](evals/README.md).
 
@@ -612,7 +640,7 @@ powershell -ExecutionPolicy Bypass -File local\jenkins.ps1
 | 2 | Creates a small private repo, `jenkins-triage-demo`, on your GitHub account |
 | 3 | Asks for a read-only GitHub token, which of Slack, Discord and Teams you want, in any mix, and whether to use auto-fix. Auto-fix needs a second token, which can write to the demo repo |
 | 4 | Starts Jenkins at `http://127.0.0.1:8090`, for this PC only |
-| 5 | Builds the good version, merges a pull request with a bug, and waits for the triage. If a fix is merged, it builds the repo once more to see if the fix works. Uses Claude |
+| 5 | Builds the good version, merges a pull request with a bug, and waits for the triage. If a fix passes its tests and is merged, it builds the repo once more. Uses Claude |
 
 | Add this | To |
 | - | - |
@@ -630,7 +658,7 @@ Any other Jenkins on the PC is left alone. Secrets are saved in `%LOCALAPPDATA%\
 | To change | Layer | Edit |
 | - | - | - |
 | Model, limits, channels or dedupe time | 🟦 Harness | `config/triage.json`, explained in the [settings guide](config/README.md) |
-| Which repos get fixes, and their limits | 🟦 Harness | `autofix` in `config/triage.json` |
+| Which repos get fixes, their test jobs and their limits | 🟦 Harness | `autofix` in `config/triage.json` |
 | What an agent looks for | 🟪 Agent | Its file in `.claude/agents` or `.claude/skills` |
 | Which tools an agent may use | 🟧 Hooks | `config/allowed_tools.json` **and** the agent's file |
 | The output fields | 🟪 Agent | `config/output.schema.json` and `triage/notify/message.py` |
@@ -666,10 +694,10 @@ How the models are kept apart:
 
 - Each command names its own model in `.claude/skills/openspec*`. That works only when you type the command, so Claude can't start a planning, building or archiving step itself.
 - A command's model lasts for one message. After that, the session is back on Sonnet, the default in `.claude/settings.json`. **If Opus asks you something, start your answer with the same command.**
-- `openspec/config.yaml` repeats the rule at each step, so the wrong model is told to stop and ask for the right command. This last part is an instruction and not a lock.
+- **A hook enforces it.** `.claude/hooks/models.mjs` runs before every file write in your own sessions here. Only Opus can write a plan, and only Sonnet can write anything else, apart from ticking off tasks. If the hook can't run, nothing is written. It does not see files written by a shell command, so `openspec/config.yaml` tells Claude not to do that.
 
 > [!NOTE]
-> If you have OpenSpec's skills in your home folder too, Claude Code uses those instead, and they name no model. Look for folders named `openspec-...` in `.claude\skills` in your home folder. The rule in `openspec/config.yaml` still applies to them.
+> If you have OpenSpec's skills in your home folder too, Claude Code uses those instead, and they name no model. Look for folders named `openspec-...` in `.claude\skills` in your home folder. The hook still applies to them.
 
 `openspec update` rewrites the skills and drops the model lines. `tests/test_openspec.py` then fails and says what to put back.
 
@@ -686,17 +714,20 @@ The Jenkins agents are separate. They all use the model in `config/triage.json`.
 | `triage/dedupe.py` | 🟦 Harness | Skips repeats |
 | `triage/report.py` | 🟦 Harness | Checks the agent's answer |
 | `triage/evidence.py` | 🟦 Harness | Checks excerpts against what the agent read |
-| `triage/fix.py` | 🟦 Harness | Runs auto-fix: propose, open, review and merge |
+| `triage/fix.py` | 🟦 Harness | Runs auto-fix: propose, open, check the tests, review and merge |
 | `triage/change.py` | 🟦 Harness | Refuses unsafe changes |
 | `triage/github.py` | 🟦 Harness | The few GitHub calls that auto-fix needs |
+| `triage/jenkins.py` | 🟦 Harness | Asks Jenkins how a test build ended, and which commit it tested |
 | `triage/redact.py` | 🟦 Harness | Removes secrets, for the hooks and the notifier |
 | `config/triage.json` | 🟦 Harness | Main settings |
 | `config/claude-settings.json` | 🟧 Hooks | Turns on the hooks and the refusals |
 | `config/allowed_tools.json` | 🟧 Hooks | The tools each agent may use |
 | `.claude/hooks/allowlist.py` | 🟧 Hooks | Refuses other tools |
 | `.claude/hooks/audit.py` | 🟧 Hooks | Writes the audit log |
+| `.claude/hooks/models.mjs` | 🟧 Hooks | Only in your own sessions: lets Opus write plans and Sonnet write the rest |
 | `config/mcp.json` | 🟩 MCP | The two servers |
 | `CLAUDE.md` | 🟪 Agent | Rules and background for every run |
+| `.claude/rules/development.md` | ⬛ Development | Notes for changing this repo. Loads only in your own sessions, so the agents never see it |
 | `.claude/skills/triage-build/SKILL.md` | 🟪 Agent | The playbook |
 | `.claude/skills/fix-build/SKILL.md` | 🟪 Agent | How to write a fix |
 | `.claude/skills/review-fix/SKILL.md` | 🟪 Agent | How to review one |
@@ -733,15 +764,36 @@ The Jenkins agents are separate. They all use the model in `config/triage.json`.
 | `docs/examples/` | ⬛ Tests | The real output shown under [What you get](#what-you-get) |
 | `openspec/` | ⬛ Development | OpenSpec's settings, and the plans and specs it keeps |
 | `.claude/skills/openspec*/` | ⬛ Development | OpenSpec's commands for Claude Code, with a model for each |
-| `.claude/settings.json` | ⬛ Development | Makes Sonnet the default for your own sessions in this repo |
+| `.claude/settings.json` | ⬛ Development | For your own sessions in this repo: Sonnet as default, the model hook, and no reading of `.env` |
+| `.github/workflows/tests.yml` | ⬛ Tests | Runs every free test on GitHub after each push |
+
+## Guidance it follows
+
+Checked on 2026-12-18 against Anthropic's [best practices for Claude Code](https://code.claude.com/docs/en/best-practices) and its [security page](https://code.claude.com/docs/en/security). The main idea there: a rule with no exceptions belongs in code, and a prompt is for judgment.
+
+| Practice | Here |
+| - | - |
+| Enforce hard rules with hooks, and block when a hook fails | `allowlist.py` in every run, `models.mjs` in your own sessions |
+| Deny rules and least privilege | One tool list for each agent, read-only accounts, and the token that can write only in steps without an agent |
+| MCP for systems that Claude can't see, with only the tools it needs | Jenkins and GitHub, each limited to named read tools |
+| Skills for procedures, typed only if they have side effects | `triage-build`, `fix-build`, `review-fix`, and OpenSpec's planning and building commands |
+| Subagents for parallel work and independent review | Two run in parallel. The verifier and the reviewer don't see the reasoning they check |
+| Treat what the agent reads as untrusted | Logs, PRs and code are data. Answers are checked by code before use, and a planted instruction is one of the evals |
+| Limits for unattended runs | Turns, cost, time, one try for each commit, and two off switches |
+| A check that returns pass or fail | Auto-fix merges only after the repo's tests pass. This repo's own tests run on every push, and evals measure the agent |
+| Records | An audit log for each agent, kept with the build |
+| A short CLAUDE.md, without the file layout | It holds only what the triage agents need. Notes for developers load by themselves from `.claude/rules` |
+
+**Where it departs from that guidance, on purpose:** a person should approve a merge. Auto-fix merges by itself once the tests pass and the reviewer approves. That was chosen for the demo repo. Before adding a real repo, set `autofix.auto_merge` to `false`, or protect its default branch so that GitHub requires a person's review.
 
 ## What is not tested yet
 
-- **Accuracy, beyond a first look.** On 2026-12-17 a real model got all 11 recorded failures right, including the prompt injection, at about $0.16 a run. Those cases are synthetic, case 04 was used to improve the instructions, and the recordings have since been made more realistic, so run them again and don't read it as 100%.
+- **Accuracy, beyond a first look.** The latest scores are in `evals/latest.json`. On 2026-12-17 and 18 a real model got the category, root cause and PRs right in all 11 recorded failures, and listed the recent PRs each time, for about $0.18 a run. It said "unknown" where the log shows no cause, and reported the prompt injection instead of obeying it. The cases are synthetic, each ran once, and case 04 was used to improve the instructions, so don't read this as 100%.
 - **Your failures.** Replace the 11 synthetic cases with 10 to 20 real ones.
+- **The test step of auto-fix.** It was added on 2026-12-18, after the live runs. It is tested with a stand-in for Jenkins and GitHub, not with the real ones yet.
 - **Auto-fix on more than one bug.** On 2026-12-17 it fixed the demo bug twice: each pull request was opened, approved and merged for about $0.25, and the next build passed. How often other fixes are right, and how often the reviewer catches a wrong one, is not known.
 - **More than a few live failures.** The [throwaway Jenkins](#try-it-with-a-throwaway-jenkins) has run the demo four times, with the same small bug. Each triage named the right cause for $0.26 to $0.37. Large logs, multibranch jobs and busy repos have not been tried.
-- **The check of recent PRs in a busy repo.** In the demo it named the right PR and ruled out the other four. The scored evals have not been run since it was added.
+- **The check of recent PRs in a busy repo.** In the demo it named the right PR and ruled out the other four. The evals now score that the PRs were listed.
 - **Teams.** Slack and Discord have taken the colored messages. Teams cards match the documented limits, but nothing has been posted there yet.
 
 Two limits to know about:

@@ -14,10 +14,12 @@ from evals.replay_mcp import Replay, serve
 from triage import fix
 from triage.context import load_config
 from triage.github import GitHub, GitHubError
+from triage.jenkins import JenkinsError
 from triage.run import ROOT, TriageFailed
 
 from .support.cli import CASE
 from .support.fake_github import FakeGitHub
+from .support.fake_jenkins import FakeJenkins, checkout
 from .support.mock_api import MockApi, system_text, tool, tool_results
 
 # The repo with the bug.
@@ -50,6 +52,7 @@ class Flow:
         config: the settings, with auto-fix on for acme/shop
         answers: what each agent returns, or an exception to raise
         prompts: what each agent was asked
+        test_build: what Jenkins says about the test build, or an exception to raise
     """
 
     def __init__(self, tmp_path, monkeypatch, report):
@@ -65,6 +68,9 @@ class Flow:
         self.out.mkdir()
         self.config = load_config()
         self.config["autofix"]["repos"] = ["Acme/Shop"]
+        self.config["autofix"]["test_jobs"] = {"Acme/SHOP": "shop/check"}
+        self.test_build = {"result": "SUCCESS"}
+        self.asked = []
         self.answers = {"fixer": PROPOSAL, "reviewer": APPROVED}
         self.prompts = {}
         self.report = report
@@ -73,6 +79,25 @@ class Flow:
         monkeypatch.delenv("AUTOFIX_ENABLED", raising=False)
         monkeypatch.setattr(fix, "ask_claude", self.ask)
         monkeypatch.setattr(fix.time, "sleep", lambda _: None)
+        monkeypatch.setattr(fix, "read_build", self.read_build)
+
+    def read_build(self, url):
+        """Stand in for Jenkins, where the test job tested the newest fix.
+
+        Args:
+            url: address of the test build
+
+        Returns:
+            What triage.jenkins.read_build returns.
+
+        Raises:
+            Exception: if that is what test_build holds
+        """
+        self.asked.append(url)
+        if isinstance(self.test_build, Exception):
+            raise self.test_build
+        commits = {self.github.branches[self.github.pulls[-1]["head"]], "f" * 40}
+        return {"building": False, "commits": commits} | self.test_build
 
     def ask(self, prompt, schema, role, config, audit_log, claude, mcp_config):
         """Stand in for an agent that read one file and then answered.
@@ -104,7 +129,7 @@ class Flow:
         """Run commands in order.
 
         Args:
-            names: such as propose and open
+            names: such as propose and open. The test build is always number 5
 
         Returns:
             The contents of fix.json afterwards.
@@ -115,16 +140,17 @@ class Flow:
         settings = self.out.parent / "triage.json"
         settings.write_text(json.dumps(self.config))
         for name in names:
-            assert fix.main([name, *BUILD, "--out", str(self.out), "--config", str(settings)]) == 0
+            more = ["--test-build", "5"] if name == "tested" else []
+            assert fix.main([name, *BUILD, *more, "--out", str(self.out), "--config", str(settings)]) == 0
         return json.loads((self.out / "fix.json").read_text())
 
     def all(self):
-        """Run all four commands.
+        """Run all five commands.
 
         Returns:
             The contents of fix.json afterwards.
         """
-        return self.step("propose", "open", "review", "merge")
+        return self.step("propose", "open", "tested", "review", "merge")
 
 
 @pytest.fixture
@@ -146,7 +172,7 @@ def flow(tmp_path, monkeypatch, jenkins_env, report):
 
 
 def test_approved_fix_is_merged(flow):
-    """The whole flow: one commit, one pull request, a review and a squash merge."""
+    """The whole flow: one commit, one pull request, its tests, a review and a squash merge."""
     done = flow.all()
     assert done["status"] == "merged" and done["pull"]["number"] == 8
     assert done["cost_usd"] == pytest.approx(0.2)
@@ -156,9 +182,16 @@ def test_approved_fix_is_merged(flow):
     }  # fmt: skip
     assert hub.merges[0]["merge_method"] == "squash" and hub.merges[0]["sha"] == done["sha"]
     body = hub.pulls[0]["body"]
-    for expected in (flow.report["root_cause"], PROPOSAL["explanation"], "`pricing.py`", "No tests have run"):
+    for expected in (
+        flow.report["root_cause"],
+        PROPOSAL["explanation"],
+        "`pricing.py`",
+        "`shop/check` tests it first",
+    ):
         assert expected in body
-    assert "approved" in hub.comments[0]
+    assert "approved" in hub.comments[0] and "shop/check #5" in hub.comments[0]
+    assert flow.asked == ["https://jenkins.example/job/shop/job/check/5/"]
+    assert "passed on this change" in flow.prompts["reviewer"]
 
 
 def test_only_open_and_merge_can_write(flow):
@@ -168,10 +201,77 @@ def test_only_open_and_merge_can_write(flow):
     assert flow.github.writes() == []
     flow.step("open")
     before = len(flow.github.calls)
-    flow.step("review")
+    flow.step("tested", "review")
     assert len(flow.github.calls) == before
     flow.step("merge")
     assert {token for *_, token in flow.github.writes()} == {"write-token-value"}
+
+
+@pytest.mark.parametrize("result", ["FAILURE", "UNSTABLE", "ABORTED", "NOT_BUILT", "success"])
+def test_only_passing_tests_lead_to_a_merge(flow, result):
+    """Any other result holds the fix, and no reviewer is paid for."""
+    flow.test_build = {"result": result}
+    done = flow.all()
+    assert done["status"] == "held" and f"the tests ended as {result}" in done["reason"]
+    assert flow.github.merges == [] and "reviewer" not in flow.prompts
+    assert "shop/check #5" in flow.github.comments[0] and "Not merged" in flow.github.comments[1]
+
+
+@pytest.mark.parametrize(
+    "build, reason",
+    [
+        ({"commits": {"a" * 40}}, "did not test the commit with the fix"),
+        ({"commits": set()}, "did not test the commit with the fix"),
+        ({"building": True}, "did not finish"),
+        ({"result": None}, "did not finish"),
+        (JenkinsError("Jenkins answered 404 for the test build"), "404"),
+    ],
+    ids=["other-commit", "no-commit", "running", "no-result", "no-answer"],
+)
+def test_a_green_build_must_be_about_this_fix(flow, build, reason):
+    """A pass counts only if Jenkins itself says that it was finished and tested the fix's commit."""
+    flow.test_build = build if isinstance(build, Exception) else flow.test_build | build
+    done = flow.all()
+    assert done["status"] == "held" and reason in done["reason"]
+    assert flow.github.merges == []
+
+
+def test_tests_that_never_ran_hold_the_fix(flow):
+    """If Jenkins could not start the job, an approval alone is not enough."""
+    done = flow.step("propose", "open", "review", "merge")
+    assert done["status"] == "held" and "tests did not finish" in done["reason"]
+    assert done["review"]["verdict"] == "approve" and flow.github.merges == []
+    assert "not passed" in flow.prompts["reviewer"]
+
+
+def test_a_repo_without_a_test_job_is_never_merged(flow, capsys):
+    """The pull request is opened and reviewed, and says that a person has to merge it."""
+    flow.config["autofix"]["test_jobs"] = {"acme/other": "x"}
+    flow.step("propose", "open")
+    capsys.readouterr()
+    fix.main(["test-job", "--out", str(flow.out)])
+    assert capsys.readouterr().out == ""
+    done = flow.step("review", "merge")
+    assert done["status"] == "held" and "no test job" in done["reason"]
+    assert "No test job is set" in flow.github.pulls[0]["body"] and flow.github.merges == []
+
+
+def test_the_jenkinsfile_gets_the_commit_and_the_job(flow, capsys):
+    """Two lines, and only while there is something to test."""
+    opened = flow.step("propose", "open")
+    capsys.readouterr()
+    fix.main(["test-job", "--out", str(flow.out)])
+    assert capsys.readouterr().out.splitlines() == [opened["sha"], "shop/check"]
+    flow.step("tested", "review", "merge")
+    capsys.readouterr()
+    fix.main(["test-job", "--out", str(flow.out)])
+    assert capsys.readouterr().out == ""
+
+
+def test_every_repo_with_auto_fix_has_a_test_job():
+    """The real settings name a job for each repo, so its fixes can be merged."""
+    settings = load_config()["autofix"]
+    assert {r.lower() for r in settings["repos"]} == {r.lower() for r in settings["test_jobs"]}
 
 
 def test_rejected_fix_stays_open(flow):
@@ -198,12 +298,12 @@ def test_no_clear_review_means_no_merge(flow, answer):
     flow.answers["reviewer"] = answer
     done = flow.all()
     assert done["status"] == "held" and flow.github.merges == []
-    assert "Not merged" in flow.github.comments[0]
+    assert "Not merged" in flow.github.comments[-1]
 
 
 def test_the_reviewer_does_not_see_the_fixers_reasons(flow):
     """It gets the failure and the change, so it has to judge for itself."""
-    flow.step("propose", "open", "review")
+    flow.step("propose", "open", "tested", "review")
     assert PROPOSAL["explanation"] not in flow.prompts["reviewer"]
     assert "sum(cart or [])" in flow.prompts["reviewer"]
     assert flow.report["root_cause"] in flow.prompts["reviewer"]
@@ -237,7 +337,7 @@ def test_off_switch(flow, monkeypatch):
     monkeypatch.setenv("AUTOFIX_ENABLED", " FALSE ")
     assert flow.all()["quiet"] is True and flow.prompts == {}
     monkeypatch.delenv("AUTOFIX_ENABLED")
-    flow.step("propose", "open", "review")
+    flow.step("propose", "open", "tested", "review")
     monkeypatch.setenv("AUTOFIX_ENABLED", "false")
     assert flow.step("merge")["status"] == "held"
     assert flow.github.merges == []
@@ -289,7 +389,7 @@ def test_main_changes_before_the_pull_request(flow):
 
 def test_main_changes_before_the_merge(flow):
     """The reviewer saw other code than the merge would change, so a person decides."""
-    flow.step("propose", "open", "review")
+    flow.step("propose", "open", "tested", "review")
     flow.github.branches["main"] = "d" * 40
     assert "changed after the review" in flow.step("merge")["reason"]
     assert flow.github.merges == []
@@ -297,7 +397,7 @@ def test_main_changes_before_the_merge(flow):
 
 def test_a_commit_after_the_review_is_not_merged(flow):
     """GitHub is told which commit was reviewed, and refuses any other."""
-    flow.step("propose", "open", "review")
+    flow.step("propose", "open", "tested", "review")
     flow.github.branches[flow.github.pulls[0]["head"]] = "e" * 40
     done = flow.step("merge")
     assert done["status"] == "held" and "409" in done["reason"]
@@ -454,6 +554,7 @@ def test_the_real_cli(tmp_path, monkeypatch, jenkins_env, report):
     (tmp_path / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
     config = load_config()
     config["autofix"]["repos"] = ["acme/shop"]
+    config["autofix"]["test_jobs"] = {"acme/shop": "shop/check"}
     (tmp_path / "triage.json").write_text(json.dumps(config))
     context = {"build_url": f"{replay.base_url}/job/shop/job/api/42/"}
     result = {"status": "ok", "context": context, "report": report}
@@ -465,9 +566,20 @@ def test_the_real_cli(tmp_path, monkeypatch, jenkins_env, report):
     options = [*BUILD, "--out", str(tmp_path), "--config", str(tmp_path / "triage.json")]
     options += ["--mcp-config", str(tmp_path / "mcp.json")]
     try:
-        for step in ("propose", "open", "review", "merge"):
-            command = [sys.executable, "-m", "triage.fix", step, *options]
+        for step in ("propose", "open", "tested", "review", "merge"):
+            command = [sys.executable, "-m", "triage.fix", step, "--test-build", "5", *options]
+            if step == "tested":
+                sha = json.loads((tmp_path / "fix.json").read_text())["sha"]
+                jenkins = FakeJenkins({"result": "SUCCESS", "actions": [{}, checkout(sha)]})
+                monkeypatch.setenv("JENKINS_URL", jenkins.url)
+                result["context"]["build_url"] = f"{jenkins.url}/job/shop/job/api/42/"
+                (tmp_path / "result.json").write_text(json.dumps(result))
             subprocess.run(command, cwd=ROOT, check=True, timeout=200)
+            if step == "tested":
+                jenkins.close()
+                monkeypatch.setenv("JENKINS_URL", replay.base_url)
+                result["context"]["build_url"] = f"{replay.base_url}/job/shop/job/api/42/"
+                (tmp_path / "result.json").write_text(json.dumps(result))
     finally:
         server.shutdown()
         api.close()

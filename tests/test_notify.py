@@ -398,6 +398,8 @@ FIX = {
     "files": {"src/PriceService.java": "..."},
     "diff": "--- a/src/PriceService.java\n+++ b/src/PriceService.java\n@@ -88 +88 @@\n-sum(x)\n+sum(x or [])",
     "pull": {"number": 8, "url": "https://github.com/acme/shop/pull/8"},
+    "test_job": "shop/check",
+    "tests": {"job": "shop/check", "build": 5, "url": f"{CTX.build_url[:-3]}5/", "result": "SUCCESS"},
     "review": {"verdict": "approve", "summary": "The test now gets 0.", "concerns": ["No log line."]},
 }
 
@@ -409,7 +411,7 @@ def test_fix_opened_message(adapter, report):
         "Fix proposed", "shop/api #42", "What happened", report["summary"], "Why it failed",
         report["root_cause"], "What changed before it failed", "PR #7", "Other recent PRs checked",
         "What the fix changes", "PR #8", FIX["title"], FIX["explanation"], "Changed: src/PriceService.java",
-        "-sum(x)", "+sum(x or [])", "Next step", "merged at once", "No tests have run",
+        "-sum(x)", "+sum(x or [])", "Next step", "The tests run on it now", "merged at once",
     ]  # fmt: skip
     spots = [text.index(part) for part in expected]
     assert spots == sorted(spots)
@@ -422,13 +424,19 @@ def test_fix_finished_message(adapter, report):
     text = shown(adapter.build(message.fix_finished(CTX, report, FIX)))
     for part in (
         "Fix merged", report["summary"], report["root_cause"], "PR #7", "PR #8", FIX["explanation"],
-        "+sum(x or [])", "The test now gets 0.", "No log line.", "No tests ran", "main",
+        "+sum(x or [])", "The test now gets 0.", "No log line.", "Test build #5",
+        "Passed on this fix", "main",
     ):  # fmt: skip
         assert part in text
     held = FIX | {"status": "held", "reason": "the reviewer rejected it"}
     text = shown(adapter.build(message.fix_finished(CTX, report, held)))
     assert "Fix needs a person" in text and "rejected it" in text and "Fix merged" not in text
-    del held["review"]
+    failed = held | {"tests": FIX["tests"] | {"result": "FAILURE"}}
+    assert "Ended as FAILURE" in shown(adapter.build(message.fix_finished(CTX, report, failed)))
+    del held["review"], held["tests"]
+    assert "tests did not finish" in shown(adapter.build(message.fix_finished(CTX, report, held)))
+    del held["test_job"]
+    assert "No test job is set" in shown(adapter.build(message.fix_finished(CTX, report, held)))
     assert "no finished review" in shown(adapter.build(message.fix_finished(CTX, report, held)))
 
 
@@ -743,8 +751,10 @@ def test_fix_json_picks_the_message(notify, report, tmp_path, fix, outcome, expe
     [
         "{broken", "[]", {}, {"status": "skipped", "reason": "off", "quiet": True},
         FIX | {"pull": {"number": 8, "url": "https://evil.example/acme"}}, {"status": "opened"},
+        FIX | {"tests": FIX["tests"] | {"url": "https://evil.example/"}},
+        FIX | {"tests": {"result": "SUCCESS"}},
     ],
-    ids=["broken", "list", "empty", "off", "strange-link", "no-pull"],
+    ids=["broken", "list", "empty", "off", "strange-link", "no-pull", "strange-test-link", "broken-tests"],
 )  # fmt: skip
 def test_a_useless_fix_json_leaves_the_diagnosis(notify, report, tmp_path, fix):
     """The normal message is sent, without a word about auto-fix, and there is no outcome to send."""

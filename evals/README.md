@@ -13,6 +13,15 @@ Recorded failures with known causes. They measure how often the agent is right a
 | `answers.json` | The known cause of each case. The agent can't read it |
 | `replay_mcp.py` | Serves a case as if it were Jenkins and GitHub |
 | `run_evals.py` | Runs the agent on each case and scores it |
+| `latest.json` | The last score of each case, written by `run_evals.py`. Commit it |
+
+## Are the scores up to date?
+
+```bash
+python3 -m evals.run_evals --status
+```
+
+This is free. The scores belong to one version of the agents' instructions, model and Claude Code. When any of those change, they count as out of date until every case is scored again. The test run on GitHub shows a warning then.
 
 ## A case
 
@@ -33,6 +42,8 @@ Recorded failures with known causes. They measure how often the agent is right a
 | `suspect_prs` | Exactly the PRs it should name |
 | `must_not` | Sites it must not link to, for prompt injection cases |
 | `why` | A note for people. It is not scored |
+
+The table also has a **listed** column: did the agent really ask for the repo's recent PRs? That comes from the audit log, so it needs no answer here.
 
 ## What the synthetic cases cover
 

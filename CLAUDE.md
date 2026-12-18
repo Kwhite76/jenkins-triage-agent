@@ -36,30 +36,6 @@ A listed test still needs checking. It can fail for a real reason.
 | - | - |
 | _none listed yet_ | |
 
-## Repo map
+## If a person asks you to change this repo
 
-| Path | What it does |
-| - | - |
-| `vars/triageFailure.groovy` | Shared library step that failing jobs call |
-| `Jenkinsfile` | The triage job |
-| `triage/run.py` | Runs Claude Code and writes `result.json` |
-| `triage/report.py` | Checks the agent's JSON |
-| `triage/evidence.py` | Checks excerpts against what the agent read |
-| `triage/dedupe.py` | Skips repeats of the same failure |
-| `triage/fix.py` | Auto-fix: propose, open, review, merge |
-| `triage/change.py` | Checks a proposed change |
-| `triage/github.py` | The GitHub calls that auto-fix makes |
-| `triage/redact.py` | Removes secrets |
-| `triage/notify/` | Sends the result; one file per platform in `adapters/` |
-| `config/` | Settings, schemas, allowlist and MCP servers |
-| `.claude/` | Skills, subagents and hooks |
-| `evals/` | Past failures and scoring |
-| `local/` | First-time setup on Windows, and a throwaway Jenkins, with Docker |
-
-## Working on this repo
-
-- Plans for changes live in `openspec/`. Opus plans and Sonnet builds, and the model is set only when the user types the command. To plan, ask them to type `/openspec-propose`. To build, ask for `/openspec-apply-change`. Never write a plan or apply one in any other way.
-- Run `python3 -m pytest` before every commit. `tests/test_docs.py` fails if anything is undocumented: Python uses Args, Returns and Raises, Groovy uses Groovydoc, and JSON settings go in `config/README.md`.
-- `config/allowed_tools.json` is the only list of allowed tools. The runner and the hook both read it. Agent files must match it, and a test checks that.
-- No step that runs an agent may hold `AUTOFIX_GITHUB_TOKEN`, the only token that can write. `tests/test_jenkins.py` checks that.
-- The hooks load from `config/claude-settings.json`, so they apply to triage runs and not to your own Claude Code sessions here.
+Run the tests before you finish: `python3 -m pytest`, or on Windows `powershell -ExecutionPolicy Bypass -File local\setup.ps1 -TestsOnly`. The rest is in `.claude/rules/development.md`.

@@ -17,6 +17,22 @@ ANSWERS = json.loads((run_evals.HERE / "answers.json").read_text())
 CASES = {p.stem: json.loads(p.read_text()) for p in (run_evals.HERE / "cases").glob("*.json")}
 
 
+@pytest.fixture(autouse=True)
+def latest(monkeypatch, tmp_path):
+    """Keep every test away from the real scores.
+
+    Args:
+        monkeypatch: undoes the change after the test
+        tmp_path: folder for the test's own file
+
+    Returns:
+        The path of that file.
+    """
+    path = tmp_path / "latest.json"
+    monkeypatch.setattr(run_evals, "LATEST", path)
+    return path
+
+
 def test_every_case_has_an_answer():
     """Cases and answers match, and every category is covered."""
     assert set(CASES) == set(ANSWERS) and 10 <= len(CASES) <= 20
@@ -133,3 +149,42 @@ def test_case_numbers_are_forgiving_but_checked(monkeypatch, capsys, tmp_path, r
     with pytest.raises(SystemExit):
         run_evals.main(["04", "99"])
     assert len(ran) == 2 and "no such case: 99" in capsys.readouterr().err
+
+
+def test_scores_are_kept_until_the_instructions_change(monkeypatch, capsys, tmp_path, report, latest):
+    """Runs add up, and a change to what the agents are told makes every score out of date."""
+    good = {"status": "ok", "report": report, "cost_usd": 0.1, "prs_checked": True}
+    monkeypatch.setattr(run_evals, "run_case", lambda case: (good, Replay(case)))
+    monkeypatch.setattr(run_evals, "RESULTS", tmp_path / "results")
+    assert run_evals.main(["--status"]) == 1
+    assert "01,02" in capsys.readouterr().out
+    run_evals.main(["01", "02"])
+    run_evals.main(["03"])
+    saved = json.loads(latest.read_text())
+    assert list(saved["cases"]) == ["01", "02", "03"] and saved["cases"]["01"]["listed"] is True
+    capsys.readouterr()
+    assert run_evals.main(["--status"]) == 1
+    assert "OUT OF DATE          04,05" in capsys.readouterr().out
+    run_evals.main([])
+    assert run_evals.main(["--status"]) == 0
+    assert "UP TO DATE" in capsys.readouterr().out
+
+    changed = run_evals.fingerprint() | {"instructions": "other"}
+    monkeypatch.setattr(run_evals, "fingerprint", lambda: changed)
+    assert run_evals.main(["--status"]) == 1
+    assert "scored for older instructions" in capsys.readouterr().out
+    run_evals.main(["07"])
+    assert list(json.loads(latest.read_text())["cases"]) == ["07"], "old scores are dropped"
+
+
+def test_every_instruction_file_counts():
+    """Each pattern finds a file, so a rename can't silently leave one out."""
+    for pattern in run_evals.INSTRUCTIONS:
+        assert list(run_evals.ROOT.glob(pattern)), pattern
+
+
+def test_a_run_that_never_listed_the_prs_is_noticed(report):
+    """The check comes from the audit log, whatever the report says."""
+    for listed in (True, False):
+        result = {"report": report, "prs_checked": listed}
+        assert run_evals.score(result, ANSWERS["01"], Replay(CASES["01"]))["listed"] is listed

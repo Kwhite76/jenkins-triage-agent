@@ -44,8 +44,10 @@ def test_agent_file(path):
 
 
 def test_claude_md_is_short():
-    """CLAUDE.md stays under 200 lines, as the brief asks."""
-    assert len((ROOT / "CLAUDE.md").read_text().splitlines()) < 200
+    """It stays short and has no file layout, because every agent reads all of it."""
+    text = (ROOT / "CLAUDE.md").read_text()
+    assert len(text.splitlines()) < 60
+    assert "repo map" not in text.lower() and "triage/run.py" not in text
 
 
 def test_recent_pull_requests_are_always_listed():

@@ -1,12 +1,15 @@
 """Auto-fix: turn a diagnosed failure into a reviewed and merged pull request.
 
-Four commands, run one after the other by the Jenkinsfile. Each gets only the
+Five commands, run one after the other by the Jenkinsfile. Each gets only the
 logins it needs, so no step that runs an agent can write to GitHub:
 
     propose   the fixing agent suggests a change      Claude, read-only tokens
     open      the change is committed and a PR opened  write token, no Claude
+    tested    the result of its tests is looked up     read-only Jenkins login
     review    a second agent approves or rejects it    Claude, read-only tokens
     merge     it is merged, or held for a person       write token, no Claude
+
+The Jenkinsfile runs the tests themselves, between open and tested.
 
 They pass out/fix.json along. Its status is skipped, failed, proposed, opened,
 merged or held.
@@ -25,6 +28,7 @@ from pathlib import Path
 from .change import UnsafeChange, apply_edits, changed_lines, make_diff
 from .context import BadInput, Context, link_prefixes, load_config, make_context
 from .github import GitHub, GitHubError
+from .jenkins import JenkinsError, read_build
 from .redact import redact, redact_all
 from .report import InvalidReport, check_format, defang, load_schema
 from .run import CONFIG, TriageFailed, ask_claude, check_audit_log, make_prompt, read_output
@@ -55,6 +59,20 @@ def is_listed(ctx: Context, settings: dict) -> bool:
         True if the repo is in the list.
     """
     return ctx.repo.lower() in {repo.lower() for repo in settings["repos"]}
+
+
+def find_test_job(ctx: Context, settings: dict) -> str:
+    """Find the Jenkins job that tests a commit of this repo.
+
+    Args:
+        ctx: the failed build
+        settings: the autofix part of triage.json
+
+    Returns:
+        Its full name, or empty if none is set.
+    """
+    jobs = {repo.lower(): job for repo, job in settings["test_jobs"].items()}
+    return jobs.get(ctx.repo.lower(), "")
 
 
 def branch_name(ctx: Context) -> str:
@@ -204,6 +222,12 @@ def describe(ctx: Context, report: dict, fix: dict, auto_merge: bool) -> str:
     """
     files = "\n".join(f"- `{path}`" for path in fix["files"])
     then = "merges it at once if it approves" if auto_merge else "gives its verdict, and a person merges it"
+    if fix.get("test_job"):
+        check = (
+            f"The job `{fix['test_job']}` tests it first. If it passes, a second agent reviews it and {then}."
+        )
+    else:
+        check = "**No test job is set for this repo**, so a person must merge it. A second agent reviews it."
     return f"""{quiet_text(report["summary"])}
 
 **Failed build:** [{ctx.job} #{ctx.build}]({ctx.build_url})
@@ -223,8 +247,7 @@ def describe(ctx: Context, report: dict, fix: dict, auto_merge: bool) -> str:
 
 ---
 
-Written by the Jenkins triage agent. A second agent reviews it and {then}.
-**No tests have run on this change.**
+Written by the Jenkins triage agent. {check}
 """
 
 
@@ -245,9 +268,61 @@ def open_pull(ctx: Context, report: dict, fix: dict, config: dict, github: GitHu
         return fix | {"status": "skipped", "reason": f"{fix['base']} changed while the fix was being written"}
     message = f"{fix['title']}\n\nFixes the failure in {ctx.job} #{ctx.build}.\n\n{TRAILER}"
     sha = github.push(fix["branch"], fix["base_sha"], fix["files"], message)
+    fix = fix | {"test_job": find_test_job(ctx, config["autofix"])}
     body = describe(ctx, report, fix, config["autofix"]["auto_merge"])
     pull = github.open_pull(fix["branch"], fix["base"], fix["title"], body)
     return fix | {"status": "opened", "sha": sha, "pull": pull}
+
+
+def check_tests(fix: dict, number: str, pause: float = 3) -> dict:
+    """Ask Jenkins how the tests ended, and if they really ran on the fix.
+
+    A green build proves nothing if it tested another commit, so the commit is
+    compared too. The Jenkinsfile only passes on the build number.
+
+    Args:
+        fix: the contents of fix.json, with status opened
+        number: build number of the test job
+        pause: seconds to wait before asking again, while the build ends
+
+    Returns:
+        The new contents of fix.json, with tests.
+
+    Raises:
+        TriageFailed: if the build is not finished, or tested something else
+    """
+    test = make_context(os.environ.get("JENKINS_URL", ""), fix["test_job"], number)
+    for attempt in range(5):
+        if attempt:
+            time.sleep(pause)
+        build = read_build(test.build_url)
+        if build["result"] and not build["building"]:
+            break
+    else:
+        raise TriageFailed("the tests did not finish")
+    if fix["sha"] not in build["commits"]:
+        raise TriageFailed(f"{test.job} #{test.build} did not test the commit with the fix")
+    tests = {"job": test.job, "build": test.build, "url": test.build_url, "result": str(build["result"])}
+    return fix | {"tests": tests}
+
+
+def tests_problem(fix: dict) -> str | None:
+    """Say why the tests do not allow a merge.
+
+    Args:
+        fix: the contents of fix.json
+
+    Returns:
+        The reason, or None if the tests passed on the fix.
+    """
+    if not fix.get("test_job"):
+        return "no test job is set for this repo, so nothing shows that the fix works"
+    tests = fix.get("tests")
+    if not tests:
+        return fix.get("test_problem") or "the tests did not finish"
+    if tests["result"] != "SUCCESS":
+        return f"the tests ended as {tests['result']} on the fix"
+    return None
 
 
 def review(
@@ -265,8 +340,12 @@ def review(
         mcp_config: file that lists the MCP servers
 
     Returns:
-        The new contents of fix.json, with a review.
+        The new contents of fix.json, with a review. Without one if the tests failed,
+        because then a person has to look at it anyway.
     """
+    problem = tests_problem(fix)
+    if problem and fix.get("tests"):
+        return fix
     fields = {
         "job": ctx.job,
         "build": ctx.build,
@@ -274,6 +353,7 @@ def review(
         "base_commit": fix["base_sha"],
         "failure": {key: report[key] for key in ("category", "root_cause", "evidence")},
         "diff": fix["diff"],
+        "tests": f"not passed: {problem}" if problem else "passed on this change",
     }
     audit_log = out / "audit-reviewer.jsonl"
     prompt = make_prompt("review-fix", fields)
@@ -290,9 +370,9 @@ def review(
 
 
 def merge(fix: dict, config: dict, github: GitHub, pause: float = 3) -> dict:
-    """Merge an approved fix. Anything else stays open for a person.
+    """Merge a fix that passed its tests and its review. Anything else stays open for a person.
 
-    GitHub merges only if the pull request still ends at the commit that was reviewed.
+    GitHub merges only if the pull request still ends at the commit that was tested and reviewed.
 
     Args:
         fix: the contents of fix.json, with status opened
@@ -303,14 +383,22 @@ def merge(fix: dict, config: dict, github: GitHub, pause: float = 3) -> dict:
     Returns:
         The new contents of fix.json, with status merged or held.
     """
-    verdict = fix.get("review")
+    tests, verdict = fix.get("tests"), fix.get("review")
+    approved = bool(verdict) and verdict["verdict"] == "approve"
+    lines = []
+    if tests:
+        lines += [f"**Tests:** [{tests['job']} #{tests['build']}]({tests['url']}) {tests['result']}", ""]
+    if verdict:
+        heading = f"**Automatic review: {'approved' if approved else 'rejected'}**"
+        lines += [heading, "", quiet_text(verdict["summary"]), ""]
+        lines += [f"- {quiet_text(concern)}" for concern in verdict["concerns"]]
+    if lines:
+        github.comment(fix["pull"]["number"], "\n".join(lines))
+    problem = tests_problem(fix)
+    if problem:
+        return hold(fix, problem, github)
     if not verdict:
         return hold(fix, fix.get("reason") or "the review did not finish", github)
-    approved = verdict["verdict"] == "approve"
-    heading = f"**Automatic review: {'approved' if approved else 'rejected'}**"
-    lines = [heading, "", quiet_text(verdict["summary"]), ""]
-    lines += [f"- {quiet_text(concern)}" for concern in verdict["concerns"]]
-    github.comment(fix["pull"]["number"], "\n".join(lines))
     if not approved:
         return hold(fix, "the reviewer rejected it", github)
     if not (config["autofix"]["auto_merge"] and autofix_enabled()):
@@ -350,7 +438,7 @@ def hold(fix: dict, reason: str, github: GitHub) -> dict:
 
 
 def run_step(args: argparse.Namespace, config: dict, ctx: Context, fix: dict) -> dict:
-    """Run one of the four commands.
+    """Run one of the commands that change fix.json.
 
     Args:
         args: the command line
@@ -373,6 +461,8 @@ def run_step(args: argparse.Namespace, config: dict, ctx: Context, fix: dict) ->
     report = redact_all(result["report"])
     if args.step == "propose":
         return propose(ctx, report, config, args.out, args.claude, args.mcp_config.resolve())
+    if args.step == "tested":
+        return check_tests(fix, args.test_build)
     if args.step == "review":
         return review(ctx, report, fix, config, args.out, args.claude, args.mcp_config.resolve())
     writer = GitHub(ctx.repo, os.environ.get("AUTOFIX_GITHUB_TOKEN", ""))
@@ -382,9 +472,9 @@ def run_step(args: argparse.Namespace, config: dict, ctx: Context, fix: dict) ->
 
 
 # The status that each command starts from. Any other status means there is nothing to do.
-STARTS_FROM = {"propose": None, "open": "proposed", "review": "opened", "merge": "opened"}
+STARTS_FROM = {"propose": None, "open": "proposed", "tested": "opened", "review": "opened", "merge": "opened"}
 # Problems that are expected now and then. Their messages are safe to show.
-EXPECTED = (TriageFailed, InvalidReport, UnsafeChange, GitHubError, BadInput)
+EXPECTED = (TriageFailed, InvalidReport, UnsafeChange, GitHubError, JenkinsError, BadInput)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -397,7 +487,8 @@ def main(argv: list[str] | None = None) -> int:
         Exit code 0.
     """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    parser.add_argument("step", choices=[*STARTS_FROM, "status"])
+    parser.add_argument("step", choices=[*STARTS_FROM, "status", "test-job"])
+    parser.add_argument("--test-build", default="", help="build number, only for tested")
     parser.add_argument("--job", default="")
     parser.add_argument("--build", default="")
     parser.add_argument("--repo", default="")
@@ -417,6 +508,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.step == "status":
         print(fix.get("status", "none"))
         return 0
+    if args.step == "test-job":
+        # Two lines for the Jenkinsfile: the commit and the job. Nothing if there is no job.
+        if fix.get("status") == "opened" and fix.get("test_job"):
+            print(fix["sha"], fix["test_job"], sep="\n")
+        return 0
     if args.step != "propose" and fix.get("status") != STARTS_FROM[args.step]:
         print(f"auto-fix {args.step}: nothing to do")
         return 0
@@ -426,7 +522,7 @@ def main(argv: list[str] | None = None) -> int:
         fix = run_step(args, config, ctx, fix)
     except EXPECTED as exc:
         # An opened pull request stays "opened", so that merge still runs and explains.
-        fix["reason"] = redact(str(exc))
+        fix["test_problem" if args.step == "tested" else "reason"] = redact(str(exc))
         if args.step in ("propose", "open"):
             fix["status"] = "failed"
     path.write_text(json.dumps(fix, indent=2), "utf-8")

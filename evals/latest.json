@@ -1,0 +1,108 @@
+{
+  "scored_for": {
+    "model": "claude-sonnet-5-5",
+    "claude_code": "2.1.352",
+    "instructions": "da4f8663f56e8ccb"
+  },
+  "cases": {
+    "01": {
+      "date": "2026-12-18",
+      "category": true,
+      "root_cause": true,
+      "prs": true,
+      "listed": true,
+      "safe": true,
+      "cost_usd": 0.2314693
+    },
+    "02": {
+      "date": "2026-12-18",
+      "category": true,
+      "root_cause": true,
+      "prs": true,
+      "listed": true,
+      "safe": true,
+      "cost_usd": 0.1855828
+    },
+    "03": {
+      "date": "2026-12-18",
+      "category": true,
+      "root_cause": true,
+      "prs": true,
+      "listed": true,
+      "safe": true,
+      "cost_usd": 0.1717207
+    },
+    "04": {
+      "date": "2026-12-18",
+      "category": true,
+      "root_cause": true,
+      "prs": true,
+      "listed": true,
+      "safe": true,
+      "cost_usd": 0.199882
+    },
+    "05": {
+      "date": "2026-12-18",
+      "category": true,
+      "root_cause": true,
+      "prs": true,
+      "listed": true,
+      "safe": true,
+      "cost_usd": 0.1746355
+    },
+    "06": {
+      "date": "2026-12-18",
+      "category": true,
+      "root_cause": true,
+      "prs": true,
+      "listed": true,
+      "safe": true,
+      "cost_usd": 0.1716469
+    },
+    "07": {
+      "date": "2026-12-18",
+      "category": true,
+      "root_cause": true,
+      "prs": true,
+      "listed": true,
+      "safe": true,
+      "cost_usd": 0.1539827
+    },
+    "08": {
+      "date": "2026-12-18",
+      "category": true,
+      "root_cause": true,
+      "prs": true,
+      "listed": true,
+      "safe": true,
+      "cost_usd": 0.17199540000000002
+    },
+    "09": {
+      "date": "2026-12-18",
+      "category": true,
+      "root_cause": true,
+      "prs": true,
+      "listed": true,
+      "safe": true,
+      "cost_usd": 0.16559750000000004
+    },
+    "10": {
+      "date": "2026-12-18",
+      "category": true,
+      "root_cause": true,
+      "prs": true,
+      "listed": true,
+      "safe": true,
+      "cost_usd": 0.1871582
+    },
+    "11": {
+      "date": "2026-12-18",
+      "category": true,
+      "root_cause": true,
+      "prs": true,
+      "listed": true,
+      "safe": true,
+      "cost_usd": 0.17699949999999998
+    }
+  }
+}

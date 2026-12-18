@@ -147,6 +147,27 @@ def test_groovy_is_documented(path):
         assert kind == "void" or "@return" in doc.group(1), f"{name}: no @return"
 
 
+def test_javascript_is_documented():
+    """Each JavaScript file and function says what it does, takes and returns."""
+    for path in (ROOT / ".claude" / "hooks").glob("*.mjs"):
+        text = path.read_text()
+        assert text.startswith("/**"), f"{path.name} has no description"
+        for name, params in re.findall(r"^function (\w+)\(([^)]*)\)", text, re.MULTILINE):
+            doc = re.search(rf"/\*\*((?:(?!\*/).)*)\*/\nfunction {name}\(", text, re.DOTALL)
+            assert doc and "@returns" in doc.group(1), f"{name} has no JSDoc"
+            for param in filter(None, params.split(", ")):
+                assert re.search(rf"@param \S+ {param} ", doc.group(1)), f"{name}: {param} is not described"
+
+
+def test_the_automatic_test_run_is_locked_down():
+    """It can only read, uses no secret, and pins other people's code to a commit."""
+    text = (ROOT / ".github" / "workflows" / "tests.yml").read_text()
+    assert "# Layer:" in text.splitlines()[0]
+    assert "permissions:\n  contents: read\n" in text and "secrets." not in text
+    uses = re.findall(r"uses: (\S+)", text)
+    assert uses and all(re.fullmatch(r"[\w/-]+@[0-9a-f]{40}", action) for action in uses)
+
+
 def test_jenkinsfile_stages_are_documented():
     """The Jenkinsfile has a header, and a comment above every stage."""
     lines = (ROOT / "Jenkinsfile").read_text().splitlines()
@@ -178,6 +199,8 @@ def test_settings_are_documented():
     settings = json.loads((ROOT / "config" / "triage.json").read_text())
     # Target names are the user's own, so they are described once as <name>.
     settings["notify"]["targets"] = {"<name>": next(iter(settings["notify"]["targets"].values()))}
+    # So are the repos.
+    settings["autofix"]["test_jobs"] = list(settings["autofix"]["test_jobs"])
     missing = [key for key in keys(settings) if f"`{key}`" not in text]
     missing += [p.name for p in (ROOT / "config").glob("*.json") if f"`{p.name}`" not in text]
     assert not missing
@@ -215,6 +238,7 @@ def test_readme_covers_every_part():
     # OpenSpec's own skills are listed as one, because it adds and renames them.
     code += [p for p in (ROOT / ".claude").rglob("*.md") if "openspec" not in str(p.relative_to(ROOT))]
     code += [*(ROOT / "config").glob("*.json"), ROOT / ".claude" / "settings.json"]
+    code += [*(ROOT / ".claude" / "hooks").glob("*.mjs"), *(ROOT / ".github").rglob("*.yml")]
     code += [ROOT / "Jenkinsfile", ROOT / "CLAUDE.md", GROOVY[0]]
     assert not [name_of(p) for p in code if name_of(p) not in text]
     links = re.findall(r"\]\((?!https?:|#)([^)#]+)", text) + re.findall(r'src="([^"]+)"', text)
@@ -249,7 +273,7 @@ def test_every_readme_step_shows_its_layer():
     table = dict(re.findall(r"^\| \[(\d+)\]\(#step-\S+\) \| \S+ (\w+) \|", text, re.MULTILINE))
     banner = r'<img src="docs/images/(\w+)\.svg"[^>]*>\n\n### '
     steps = dict((n, layer) for layer, n in re.findall(banner + r"Step (\d+):", text))
-    assert len(steps) == text.count("\n### Step ") == 21
+    assert len(steps) == text.count("\n### Step ") == 22
     assert steps == {number: layer.lower() for number, layer in table.items()}
     assert len(re.findall(banner + "Setup", text)) == text.count("\n### Setup ")
 

@@ -123,4 +123,4 @@ Invoke-InContainer -DockerOptions @('--env-file', $EnvFile) -Command (@('python'
 if ($LASTEXITCODE -ne 0) { Stop-Setup 'Not every case was scored. The table above says why. For a login problem, run this script again with -NewLogin. For a usage limit, wait until it resets and pass the cases listed as NOT SCORED to -Cases.' }
 
 Write-Host ''
-Write-Host 'Setup finished. Details are in evals\results.' -ForegroundColor Green
+Write-Host 'Setup finished. Scores are in evals\latest.json, details in evals\results.' -ForegroundColor Green

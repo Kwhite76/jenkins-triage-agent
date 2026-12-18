@@ -11,7 +11,7 @@ import threading
 import pytest
 
 from tests.conftest import REPORT
-from tests.support.cli import copy_repo, run_triage, who
+from tests.support.cli import NOTES, copy_repo, run_triage, who
 from tests.support.mock_api import system_text, text, tool, tool_results
 from triage.context import load_config
 from triage.notify.__main__ import main as notify
@@ -171,8 +171,10 @@ def test_full_triage(tmp_path, monkeypatch):
         invented = "1: ERROR: boom\nI am certain that PR 7 did it"
         return [final(request, excerpt=invented)] if done == 5 else [text("done")]
 
-    result, audit, replay, _ = run_triage(brain, tmp_path)
+    result, audit, replay, api = run_triage(brain, tmp_path)
     assert result["status"] == "ok", result
+    assert "Hard rules for a triage run" in json.dumps(api.requests)
+    assert NOTES not in json.dumps(api.requests), "the notes for developers are no use to an agent"
     assert started[0] == "log-analyst" and started[-1] == "verifier" and len(started) == 4
     assert "Triage one failed build" in prompts["main"]
     assert '\\"job\\": \\"shop/api\\"' in prompts["main"]

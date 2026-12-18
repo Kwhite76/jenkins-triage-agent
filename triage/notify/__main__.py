@@ -124,6 +124,11 @@ def read_fix(path: Path, ctx: Context, config: dict) -> dict:
                 return {}
             fix["pull"] = {"number": number, "url": url}
             fix.setdefault("reason", "the last step did not finish")
+            if fix.get("tests"):
+                number, url = int(fix["tests"]["build"]), str(fix["tests"]["url"])
+                if not is_allowed_link(url, link_prefixes(config, ctx)):
+                    return {}
+                fix["tests"] = {"build": number, "url": url, "result": str(fix["tests"]["result"])}
         return fix
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}

@@ -20,9 +20,10 @@ The main settings. Read by the harness and the notifier.
 | `dedupe.window_hours` | Report the same job and error only once in this time |
 | `autofix` | Which failures get a fix, and its limits |
 | `autofix.repos` | The repos, as `owner/name`, that may get automatic fixes. An empty list turns auto-fix off |
+| `autofix.test_jobs` | For each repo, the Jenkins job that tests one commit. It must have a `COMMIT` parameter and check out that commit. **Without a job, a fix is never merged automatically** |
 | `autofix.categories` | The kinds of failure that may be fixed |
 | `autofix.min_confidence` | `medium` or `high`. Below this, a failure is only reported |
-| `autofix.auto_merge` | `true` merges a fix as soon as the reviewer approves, **without running tests**. `false` leaves the merge to a person |
+| `autofix.auto_merge` | `true` merges a fix once its tests pass and the reviewer approves. `false` leaves the merge to a person |
 | `autofix.max_files` | Refuse a fix that changes more files |
 | `autofix.max_changed_lines` | Refuse a fix with more added and removed lines together |
 | `autofix.max_turns` | Most turns for the fixing agent, and for the reviewer |
